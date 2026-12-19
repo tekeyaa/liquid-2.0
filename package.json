@@ -1,0 +1,51 @@
+{
+  "name": "liquid-browser",
+  "productName": "Liquid 2 Preview",
+  "version": "2.0.0-alpha.1",
+  "description": "Минималистичный браузер в стиле liquid glass с VPN",
+  "main": "main.js",
+  "scripts": {
+    "build:desktop": "node scripts/build-desktop.cjs",
+    "build:rust": "node scripts/build-rust.cjs",
+    "start": "electron .",
+    "get-xray": "node scripts/get-xray.js",
+    "dist": "npm run build:desktop && electron-builder --win dir"
+  },
+  "devDependencies": {
+    "electron": "^45.1.0",
+    "electron-builder": "25.1.8"
+  },
+  "build": {
+    "appId": "app.liquid.browser.preview",
+    "productName": "Liquid 2 Preview",
+    "files": [
+      "main.js",
+      "preload.js",
+      "webview-preload.js",
+      "main/**/*",
+      "vpn.js",
+      "renderer/**/*"
+    ],
+    "asarUnpack": ["main/*.node"],
+    "extraResources": [
+      {
+        "from": "bin",
+        "to": "bin",
+        "filter": [
+          "**/*"
+        ]
+      }
+    ],
+    "directories": {
+      "output": "dist"
+    },
+    "win": {
+      "target": "dir",
+      "icon": "renderer/icon.png",
+      "signAndEditExecutable": false
+    }
+  },
+  "dependencies": {
+    "@ghostery/adblocker-electron": "^2.5.0"
+  }
+}

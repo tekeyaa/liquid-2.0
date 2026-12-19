@@ -1,0 +1,552 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src * data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'" />
+  <title>Liquid</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div id="bg" aria-hidden="true"><i class="b1"></i><i class="b2"></i><i class="b3"></i><i class="b4"></i></div>
+
+  <div id="app">
+    <!-- Вкладки + управление окном -->
+    <header id="tabsrow">
+      <div id="incogBadge" title="Инкогнито: история и куки не сохраняются">
+        <svg viewBox="0 0 24 24"><path d="M3 11h18M6 11l1.5-5.5h9L18 11"/><circle cx="7.5" cy="16" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/><path d="M10 16h4"/></svg>Инкогнито
+      </div>
+      <div id="tabs"></div>
+      <button id="newTab" class="icon-btn glass round" title="Новая вкладка (Ctrl+T)">
+        <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+      </button>
+      <div class="drag-fill"></div>
+      <div id="winctl">
+        <button data-act="min" title="Свернуть"><svg viewBox="0 0 24 24"><path d="M6 12h12"/></svg></button>
+        <button data-act="max" title="Развернуть"><svg viewBox="0 0 24 24"><rect x="6.5" y="6.5" width="11" height="11" rx="2.5"/></svg></button>
+        <button data-act="close" class="close" title="Закрыть"><svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"/></svg></button>
+      </div>
+    </header>
+
+    <!-- Панель навигации -->
+    <nav id="bar">
+      <div class="glass seg">
+        <button id="back" class="icon-btn" title="Назад (Alt+←)"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
+        <button id="fwd" class="icon-btn" title="Вперёд (Alt+→)"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button>
+        <button id="reload" class="icon-btn" title="Обновить (Ctrl+R)">
+          <svg class="i-reload" viewBox="0 0 24 24"><path d="M19 12a7 7 0 1 1-2.05-4.95M19 4.5V8h-3.5"/></svg>
+          <svg class="i-stop" viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"/></svg>
+        </button>
+      </div>
+
+      <form id="omni" class="glass" autocomplete="off">
+        <span id="secure" title="">
+          <svg class="i-lock" viewBox="0 0 24 24"><rect x="5.5" y="10.5" width="13" height="9" rx="2.5"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5"/></svg>
+          <svg class="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></svg>
+        </span>
+        <button id="adBtn" type="button" title="Блокировщик рекламы">
+          <svg viewBox="0 0 24 24"><path d="M12 3l7.5 3v5.5c0 4.6-3.2 8.3-7.5 9.5-4.3-1.2-7.5-4.9-7.5-9.5V6z"/><path d="M9 9.5l6 6M15 9.5l-6 6"/></svg><b id="adCount"></b>
+        </button>
+        <input id="url" spellcheck="false" placeholder="Поиск или адрес сайта" />
+        <div id="omniExtras">
+          <button type="button" id="readerBtn" class="ox" title="Режим чтения (F9)">
+            <svg viewBox="0 0 24 24"><path d="M3.5 5.5c2.8-.9 5.6-.6 8.5 1.2 2.9-1.8 5.7-2.1 8.5-1.2v13c-2.8-.9-5.6-.6-8.5 1.2-2.9-1.8-5.7-2.1-8.5-1.2z"/><path d="M12 6.7v13"/></svg>
+          </button>
+          <button type="button" id="trBtn" class="ox" title="Перевести страницу">
+            <svg viewBox="0 0 24 24"><path d="M4 5h9M8.5 3v2M6 5c.6 3.5 3 6.3 6 7.5M11 5c-.8 3.6-3.4 6.6-7 8"/><path d="M13 21l4-9 4 9M14.5 17.5h5"/></svg>
+          </button>
+          <button type="button" id="starBtn" class="ox" title="Добавить в закладки (Ctrl+D)">
+            <svg viewBox="0 0 24 24"><path d="M12 3.8l2.5 5.2 5.7.8-4.1 4 1 5.6-5.1-2.7-5.1 2.7 1-5.6-4.1-4 5.7-.8z"/></svg>
+          </button>
+        </div>
+        <button type="button" id="shield" title="Локальная защита">
+          <svg viewBox="0 0 24 24"><path d="M12 3l7.5 3v5.5c0 4.6-3.2 8.3-7.5 9.5-4.3-1.2-7.5-4.9-7.5-9.5V6z"/><path class="tick" d="M8.8 12.2l2.2 2.2 4.4-4.6"/></svg>
+        </button>
+        <div id="progress"></div>
+        <div id="suggest"></div>
+      </form>
+
+      <button id="vpnBtn" class="glass pill" title="VPN">
+        <span class="dot"></span><span class="lbl">VPN</span>
+      </button>
+      <button id="logBtn" class="icon-btn glass round" title="Журнал ошибок">
+        <svg viewBox="0 0 24 24"><path d="M9 7.5V6a3 3 0 0 1 6 0v1.5M7 10a5 5 0 0 1 10 0v4a5 5 0 0 1-10 0zM12 10v9M3.5 13H7M17 13h3.5M4.5 8.5L7.5 10M19.5 8.5L16.5 10M4.5 18l3-1.5M19.5 18l-3-1.5"/></svg>
+        <b class="cnt" id="logCount"></b>
+      </button>
+      <button id="dlBtn" class="icon-btn glass round" title="Загрузки">
+        <svg viewBox="0 0 24 24"><path d="M12 4v10M7.5 10l4.5 4.5 4.5-4.5M5 19.5h14"/></svg>
+        <svg class="ring" viewBox="0 0 36 36"><circle cx="18" cy="18" r="16"/></svg>
+      </button>
+      <button id="menuBtn" class="icon-btn glass round" title="Меню">
+        <i class="badge" id="menuDot"></i>
+        <svg viewBox="0 0 24 24"><circle cx="6" cy="12" r="1.3" fill="currentColor"/><circle cx="12" cy="12" r="1.3" fill="currentColor"/><circle cx="18" cy="12" r="1.3" fill="currentColor"/></svg>
+      </button>
+    </nav>
+
+    <!-- Контент -->
+    <main id="stage">
+      <div id="views">
+        </div>
+      </div>
+
+    </main>
+  </div>
+
+  <!-- Поиск по странице -->
+  <div id="find" class="glass">
+    <input id="findInput" placeholder="Найти на странице" spellcheck="false" />
+    <span id="findCount"></span>
+    <button id="findPrev" class="icon-btn"><svg viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></svg></button>
+    <button id="findNext" class="icon-btn"><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button>
+    <button id="findClose" class="icon-btn"><svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"/></svg></button>
+  </div>
+
+  <!-- Поповер VPN -->
+  <div id="vpnPop" class="pop glass">
+    <div class="vpn-hero">
+      <button id="vpnOrb" class="orb-btn" title="Вкл / выкл"><span class="ring"></span><svg viewBox="0 0 24 24"><path d="M12 3v8M7 6.2a7.5 7.5 0 1 0 10 0"/></svg></button>
+      <div class="vpn-hero-t">
+        <div id="vpnTitle" class="big">Выключен</div>
+        <div id="vpnSub" class="muted">Вставь ключ ниже</div>
+      </div>
+      <button id="vpnSpeed" class="btn ghost sm" title="Проверить скорость и пинг через VPN" hidden>Скорость</button>
+    </div>
+    <div id="vpnSpeedOut" class="vpn-speed muted sm" hidden></div>
+    <!-- куда идёт открытый сайт и переключатель «через VPN / напрямую» -->
+    <div id="vpnSite" class="vpn-site" hidden>
+      <div class="vs-t"><b id="vpnSiteHost"></b><span id="vpnSiteWhy" class="muted sm"></span></div>
+      <button id="vpnSiteBtn" class="btn ghost sm"></button>
+    </div>
+    <!-- серверы: нажми — подключиться к нему -->
+    <div id="vpnList" class="vpn-list"></div>
+    <div id="vpnListTools" class="vpn-tools" hidden>
+      <label class="vpn-best"><input type="checkbox" id="vpnBest" class="switch" /><span>Сам выбирать самый быстрый</span></label>
+      <button id="vpnPing" class="btn ghost sm" title="Проверить, какие серверы отвечают и как быстро">Пинг</button>
+      <button id="vpnSubsUpd" class="btn ghost sm" title="Скачать подписку заново: новые серверы и ключи" hidden>Обновить</button>
+      <button id="vpnForget" class="btn ghost sm" title="Удалить все серверы и подписки">Удалить все</button>
+    </div>
+    <label class="field">
+      <span id="vpnKeyLbl">Ключ, несколько ключей или ссылка подписки</span>
+      <textarea id="vpnKey" rows="2" spellcheck="false" placeholder="vless://…  vmess://…  trojan://…  ss://…  или https://… (подписка)"></textarea>
+    </label>
+    <div class="row">
+      <button id="vpnConnect" class="btn primary">Подключить</button>
+      <button id="vpnAdd" class="btn ghost" title="Добавить в список серверов, не подключаясь">В список</button>
+    </div>
+    <div class="seg2" id="vpnMode">
+      <button data-v="smart">Умный</button>
+      <button data-v="all">Весь трафик</button>
+    </div>
+    <div id="vpnModeHint" class="muted sm" style="margin:6px 2px 0"></div>
+    <label class="switch-row" id="vpnRuRow" style="margin-top:10px">
+      <span>Российские сайты — напрямую<small class="muted sm" style="display:block;margin-top:2px">Банки, Госуслуги, VK, Яндекс и всё на .ru не ломаются из-за иностранного IP</small></span>
+      <input type="checkbox" id="vpnRuDirect" class="switch" />
+    </label>
+    <label class="switch-row" style="margin-top:10px">
+      <span>Включать при запуске</span>
+      <input type="checkbox" id="vpnAuto" class="switch" />
+    </label>
+    <label class="switch-row" style="margin-top:10px">
+      <span>Сам включать VPN, если сайт заблокирован</span>
+      <input type="checkbox" id="autoVpn" class="switch" />
+    </label>
+    <label class="switch-row" style="margin-top:10px" title="Twitch, YouTube и Discord идут напрямую, без сервера VPN, но первое сообщение соединения режется на куски — фильтр провайдера не узнаёт сайт">
+      <span>Обход замедления без VPN<small id="antiDpiState" class="muted sm" style="display:block;margin-top:2px">Twitch, YouTube, Discord — напрямую, без сервера</small></span>
+      <input type="checkbox" id="antiDpi" class="switch" />
+    </label>
+    <details class="vpn-more">
+      <summary>Какие сайты идут через VPN</summary>
+      <label class="switch-row" style="margin-top:10px">
+        <span>Общий список заблокированных сайтов<small id="blockInfo" class="muted sm" style="display:block;margin-top:2px"></small></span>
+        <input type="checkbox" id="blockList" class="switch" />
+      </label>
+      <div class="muted sm" style="margin:10px 0 6px">Свои сайты через VPN — по одному на строку:</div>
+      <textarea id="vpnSites" rows="3" spellcheck="false" placeholder="example.com"></textarea>
+      <div id="excludeInfo" class="muted sm" style="margin-top:8px"></div>
+      <div class="row" style="margin-top:8px">
+        <span id="learnedInfo" class="muted sm" style="flex:1;align-self:center"></span>
+        <button id="forgetLearned" class="btn ghost sm" style="height:30px">Сбросить выученные</button>
+      </div>
+    </details>
+    <div id="vpnErr" class="err"></div>
+  </div>
+
+  <!-- Поповер настроек -->
+  <div id="setPop" class="pop glass settings">
+    <div class="set-head">
+      <div class="set-title">Настройки</div>
+      <button class="icon-btn" id="setClose" title="Закрыть"><svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"/></svg></button>
+    </div>
+    <div class="set-body">
+      <nav id="setNav">
+        <button data-t="main" class="on"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2.8v2.4M12 18.8v2.4M4.2 7.5l2.1 1.2M17.7 15.3l2.1 1.2M4.2 16.5l2.1-1.2M17.7 8.7l2.1-1.2"/></svg>Основные</button>
+        <button data-t="look"><svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18c1.1 0 1.6-.8 1.6-1.6 0-1.3-1.2-1.6-1.2-2.7 0-.9.7-1.5 1.6-1.5h2.2A4.8 4.8 0 0 0 21 10.4C21 6.3 17 3 12 3z"/><circle cx="7.5" cy="11" r="1" fill="currentColor"/><circle cx="10" cy="7.3" r="1" fill="currentColor"/><circle cx="14.5" cy="7.3" r="1" fill="currentColor"/></svg>Оформление</button>
+        <button data-t="video"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M10 9.5v5l4.5-2.5z" fill="currentColor"/></svg>Видео</button>
+        <button data-t="privacy"><svg viewBox="0 0 24 24"><path d="M12 3l7.5 3v5.5c0 4.6-3.2 8.3-7.5 9.5-4.3-1.2-7.5-4.9-7.5-9.5V6z"/></svg>Защита</button>
+        <button data-t="perf"><svg viewBox="0 0 24 24"><path d="M13 3L5 13.5h6L10 21l8-10.5h-6z"/></svg>Скорость</button>
+        <button data-t="debug"><svg viewBox="0 0 24 24"><path d="M9 7.5V6a3 3 0 0 1 6 0v1.5M7 10a5 5 0 0 1 10 0v4a5 5 0 0 1-10 0zM12 10v9M3.5 13H7M17 13h3.5M4.5 8.5L7.5 10M19.5 8.5L16.5 10M4.5 18l3-1.5M19.5 18l-3-1.5"/></svg>Отладка<i class="nav-dot" id="debugDot"></i></button>
+        <button data-t="keys"><svg viewBox="0 0 24 24"><rect x="2.5" y="6" width="19" height="12" rx="2.5"/><path d="M6.5 10h1M10.5 10h1M14.5 10h1M7 14h10"/></svg>Клавиши</button>
+      </nav>
+      <div class="set-content">
+
+        <section class="set-sec on" data-t="main">
+          <h4>Поиск</h4>
+          <label class="field">
+            <span>Поисковик</span>
+            <select id="search">
+              <option value="google">Google</option>
+              <option value="yandex">Яндекс</option>
+              <option value="ddg">DuckDuckGo</option>
+              <option value="bing">Bing</option>
+            </select>
+          </label>
+          <h4>Сеть</h4>
+          <label class="field">
+            <span>DNS — где браузер узнаёт адреса сайтов</span>
+            <select id="dns">
+              <option value="auto">Как в Chrome: DNS провайдера (быстрее всего)</option>
+              <option value="yandex">Яндекс, зашифрованный</option>
+              <option value="cloudflare">Cloudflare, зашифрованный (в России сейчас часто зависает)</option>
+              <option value="google">Google, зашифрованный (в России сейчас часто зависает)</option>
+              <option value="adguard">AdGuard, зашифрованный (ещё и режет рекламу)</option>
+              <option value="off">Только обычный DNS провайдера, без шифрования</option>
+            </select>
+          </label>
+          <label class="switch-row"><span>Перезагружать страницу, если она зависла пустой</span><input type="checkbox" id="stallRetry" class="switch" /></label>
+          <h4>Вкладки и файлы</h4>
+          <label class="switch-row"><span>Открывать вкладки прошлого сеанса</span><input type="checkbox" id="restore" class="switch" /></label>
+          <label class="switch-row"><span>Спрашивать, куда сохранять файлы</span><input type="checkbox" id="dlAsk" class="switch" /></label>
+          <h4>Обновления</h4>
+          <label class="switch-row"><span>Обновлять Liquid автоматически в фоне</span><input type="checkbox" id="autoUpdate" class="switch" /></label>
+          <div class="upd-row"><span id="updState" class="muted sm">—</span><button class="btn ghost sm" id="updCheck">Проверить сейчас</button></div>
+          <h4>Расширения</h4>
+          <button class="btn ghost wide" id="setExt">Открыть расширения</button>
+          <div class="about muted sm" id="aboutLine">Liquid</div>
+        </section>
+
+        <section class="set-sec" data-t="look">
+          <h4>Размер интерфейса</h4>
+          <div class="seg2" id="uiScale">
+            <button data-v="0.9">90%</button><button data-v="1">100%</button><button data-v="1.1">110%</button><button data-v="1.25">125%</button><button data-v="1.5">150%</button>
+          </div>
+          <p class="muted sm" style="margin:6px 0 0">Вкладки, адресная строка, кнопки, меню и окошки Liquid. Сайты не меняются — их масштаб: Ctrl + плюс / минус.</p>
+          <h4>Цвет акцента</h4>
+          <div id="accents" class="swatches"></div>
+          <h4>Обои</h4>
+          <div id="walls" class="walls"></div>
+          <input type="file" id="wallFile" accept="image/*" hidden />
+          <h4>Стекло</h4>
+          <label class="field"><span>Прозрачность стекла <b id="glassVal" class="muted"></b></span>
+            <input type="range" id="glass" min="0.03" max="0.3" step="0.01" />
+          </label>
+        </section>
+
+        <section class="set-sec" data-t="video">
+          <h4>Anime4K</h4>
+          <div class="set-card">
+            <div class="set-row col">
+              <div class="set-t"><b>Улучшение видео</b><small>Anime4K CNN ×2 S обрабатывает кадры на видеокарте. В Liquid Player выбери предел обработки — 2560×1440 или 3840×2160. В режиме 4K холст плеера и промежуточные кадры сохраняют разрешение до 3840×2160. Если видеокарта не успевает, в режиме «Авто» включается обычное масштабирование FSR.</small></div>
+              <div class="seg2" id="srLevel">
+                <button data-v="off">Не улучшать</button>
+                <button data-v="mid">До 2K</button>
+                <button data-v="max">До 4K</button>
+              </div>
+            </div>
+            <label class="set-row"><div class="set-t"><b>Без полос на градиентах</b><small>Небо и тёмные сцены — плавно, без «ступенек»</small></div><input type="checkbox" id="srDeband" class="switch" /></label>
+            <label class="set-row"><div class="set-t"><b>HDR-цвет</b><small>Ярче краски, глубже тени</small></div><input type="checkbox" id="srHdr" class="switch" /></label>
+          </div>
+
+          <h4>Плеер</h4>
+          <div class="set-card">
+            <label class="set-row"><div class="set-t"><b>Liquid Player на весь экран</b><small>Свой плеер с Anime4K вместо полноэкранного плеера сайта</small></div><input type="checkbox" id="lpAuto" class="switch" /></label>
+            <label class="set-row"><div class="set-t"><b>60 кадров</b><small>Дорисовывать промежуточные кадры у видео 24/25/30 кадров. У 50/60 кадров ничего не дорисовывается</small></div><input type="checkbox" id="lpSmooth" class="switch" /></label>
+            <label class="set-row"><div class="set-t"><b>Панель на видео</b><small>Скорость, громкость и картинка — при наведении на видео</small></div><input type="checkbox" id="vidBar" class="switch" /></label>
+            <div class="set-row keys-line"><kbd>Shift</kbd>+колесо — скорость <kbd>Alt</kbd>+колесо — громкость <kbd>Alt+P</kbd> картинка в картинке <kbd>Alt+Enter</kbd> Liquid Player</div>
+          </div>
+
+        </section>
+
+
+        <section class="set-sec" data-t="privacy">
+          <h4>Представляться сайтам как</h4>
+          <div class="set-card">
+            <div class="set-row col">
+              <div class="set-t"><b>Браузер для сайтов</b><small>Если сайты блокируют за «подозрительную активность» или просят капчу — выбери браузер. Liquid целиком (строка, служебные заголовки и то, что видят скрипты) выглядит как он. Для открытых вкладок — после перезапуска браузера.</small></div>
+              <div class="seg2" id="uaMode">
+                <button data-v="chrome">Chrome</button>
+                <button data-v="yandex">Яндекс</button>
+                <button data-v="edge">Edge</button>
+                <button data-v="liquid">Как есть</button>
+              </div>
+            </div>
+          </div>
+          <h4>Реклама и мошенники</h4>
+          <label class="switch-row"><span>Блокировать рекламу и трекеры</span><input type="checkbox" id="adblockOn" class="switch" /></label>
+          <label class="switch-row"><span>Вырезать рекламу внутри страниц (YouTube и др.)<small id="adScriptsInfo" class="muted sm" style="display:block;margin-top:2px"></small></span><input type="checkbox" id="adScripts" class="switch" /></label>
+          <label class="switch-row"><span>Локальная защита: проверять сайты, где просят пароль или карту</span><input type="checkbox" id="guard" class="switch" /></label>
+          <h4>Разрешения сайтов</h4>
+          <div id="permList" class="perm-list"></div>
+          <button id="permReset" class="btn ghost wide">Сбросить все разрешения</button>
+          <h4>Данные</h4>
+          <button id="clearData" class="btn ghost wide">Очистить куки и кэш</button>
+          <div class="muted sm" style="margin-top:10px;line-height:1.5">Для разовых входов без следов — окно инкогнито (Ctrl+Shift+N).</div>
+        </section>
+
+        <section class="set-sec" data-t="perf">
+          <h4>Плавность</h4>
+          <div class="fps-row">
+            <div><div class="muted sm">Монитор</div><div id="hzMon" class="fps-big">—</div></div>
+            <div><div class="muted sm">Анимации сейчас</div><div id="hzReal" class="fps-big">—</div></div>
+          </div>
+          <label class="field">
+            <span>Частота кадров</span>
+            <select id="fps">
+              <option value="auto">Под герцовку монитора</option>
+              <option value="60">Только 60 Гц — меньше нагрузка</option>
+            </select>
+          </label>
+          <div id="fpsHint" class="muted sm" style="margin:-4px 0 12px"></div>
+          <h4>Память</h4>
+          <div class="fps-row">
+            <div><div class="muted sm">Память браузера</div><div id="memTotal" class="fps-big">—</div></div>
+            <div><div class="muted sm">Вкладок спит</div><div id="memSleep" class="fps-big">—</div></div>
+          </div>
+          <label class="field">
+            <span>Усыплять фоновые вкладки через</span>
+            <select id="sleepAfter">
+              <option value="5">5 минут</option>
+              <option value="10">10 минут</option>
+              <option value="20">20 минут</option>
+              <option value="60">1 час</option>
+              <option value="0">Никогда</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Не хватает памяти — усыплять раньше</span>
+            <select id="sleepMem">
+              <option value="1024">Вкладки заняли больше 1 ГБ</option>
+              <option value="1536">Больше 1,5 ГБ</option>
+              <option value="2048">Больше 2 ГБ</option>
+              <option value="3072">Больше 3 ГБ</option>
+              <option value="0">Никогда</option>
+            </select>
+          </label>
+          <label class="switch-row"><span>Экономия памяти (меньше фоновых процессов, нужен перезапуск)</span><input type="checkbox" id="memSaver" class="switch" /></label>
+          <button id="sleepAll" class="btn ghost wide" style="margin-top:8px">Усыпить все фоновые вкладки</button>
+        </section>
+
+        <section class="set-sec debug" data-t="debug">
+          <h4>Журнал ошибок</h4>
+          <div class="muted sm" style="line-height:1.55;margin:-4px 0 12px">Браузер сам записывает сбои: падения вкладок, зависания, ошибки VPN, видео, перевода и интерфейса. Отчёт можно скопировать для диагностики. Ключи VPN, API-ключи и параметры ссылок в отчёт не попадают.</div>
+          <div class="row" style="gap:8px;flex-wrap:wrap">
+            <button id="diagCopy" class="btn primary sm" style="height:36px">Скопировать отчёт</button>
+            <button id="diagSave" class="btn ghost sm" style="height:36px">Сохранить отчёт в файл</button>
+            <button id="diagFolder" class="btn ghost sm" style="height:36px">Папка журналов</button>
+            <button id="diagClear" class="btn ghost sm" style="height:36px">Очистить</button>
+          </div>
+          <div class="seg2" id="diagFilter" style="margin-top:14px">
+            <button data-v="error" class="on">Ошибки</button>
+            <button data-v="warn">+ предупреждения</button>
+            <button data-v="debug">Всё</button>
+          </div>
+          <div id="diagList" class="diag-list"></div>
+        </section>
+
+        <section class="set-sec" data-t="keys">
+          <h4>Горячие клавиши</h4>
+          <div class="keys-grid">
+            <kbd>Ctrl+T</kbd><span>Новая вкладка</span>
+            <kbd>Ctrl+Shift+T</kbd><span>Вернуть закрытую вкладку</span>
+            <kbd>Ctrl+W</kbd><span>Закрыть вкладку</span>
+            <kbd>Ctrl+Tab</kbd><span>Следующая вкладка</span>
+            <kbd>Ctrl+L</kbd><span>Адресная строка</span>
+            <kbd>Ctrl+F</kbd><span>Поиск на странице</span>
+            <kbd>Ctrl+D</kbd><span>В закладки</span>
+            <kbd>Ctrl+H</kbd><span>История</span>
+            <kbd>Ctrl+Shift+N</kbd><span>Окно инкогнито</span>
+            <kbd>Ctrl+Shift+S</kbd><span>Скриншот</span>
+            <kbd>F9</kbd><span>Режим чтения</span>
+            <kbd>F11</kbd><span>Полный экран</span>
+            <kbd>Alt+P</kbd><span>Картинка в картинке</span>
+            <kbd>Shift+колесо</kbd><span>Скорость видео</span>
+            <kbd>Alt+колесо</kbd><span>Громкость видео</span>
+            <kbd>Ctrl + / − / 0</kbd><span>Масштаб</span>
+          </div>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <div id="danger" class="glass">
+    <div class="d-ic"><svg viewBox="0 0 24 24"><path d="M12 3l7.5 3v5.5c0 4.6-3.2 8.3-7.5 9.5-4.3-1.2-7.5-4.9-7.5-9.5V6z"/><path d="M12 8.5v4.5M12 16.2v.1"/></svg></div>
+    <div class="d-body">
+      <div class="d-title">Похоже на мошеннический сайт</div>
+      <div id="dangerText" class="d-text"></div>
+    </div>
+    <button id="dangerLeave" class="btn primary">Уйти отсюда</button>
+    <button id="dangerStay" class="btn ghost">Остаться</button>
+  </div>
+
+  <div id="update" class="glass">
+    <div class="u-ic"><svg viewBox="0 0 24 24"><path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/></svg></div>
+    <div class="u-body">
+      <div class="u-title">Есть обновление</div>
+      <div id="updText" class="u-text"></div>
+      <div class="row">
+        <button id="updRun" class="btn primary sm">Обновить</button>
+        <button id="updLater" class="btn ghost sm">Позже</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Меню -->
+  <div id="menuPop" class="pop glass menu">
+    <div class="mgrid">
+      <button data-m="newtab" class="tile" title="Новая вкладка (Ctrl+T)"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><span>Вкладка</span></button>
+      <button data-m="newwin" class="tile" title="Новое окно (Ctrl+N). Ещё можно вытянуть вкладку мышью за пределы окна"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="13" height="11" rx="2"/><path d="M8 19.5h11.5a1.5 1.5 0 0 0 1.5-1.5V10"/></svg><span>Окно</span></button>
+      <button data-m="incognito" class="tile" title="Окно инкогнито (Ctrl+Shift+N)"><svg viewBox="0 0 24 24"><path d="M3 11h18M6 11l1.5-5.5h9L18 11"/><circle cx="7.5" cy="16" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/><path d="M10 16h4"/></svg><span>Инкогнито</span></button>
+      <button data-m="reopen" class="tile" title="Вернуть закрытую вкладку (Ctrl+Shift+T)"><svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.4-5.7M4 4v4h4"/></svg><span>Вернуть</span></button>
+      <button data-m="bookmarks" class="tile" title="Закладки (Ctrl+Shift+B)"><svg viewBox="0 0 24 24"><path d="M6.5 3.5h11v17l-5.5-4-5.5 4z"/></svg><span>Закладки</span></button>
+      <button data-m="history" class="tile" title="История (Ctrl+H)"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg><span>История</span></button>
+      <button data-m="downloads" class="tile" title="Загрузки"><svg viewBox="0 0 24 24"><path d="M12 4v10M7.5 10l4.5 4.5 4.5-4.5M5 19.5h14"/></svg><span>Загрузки</span></button>
+      <button data-m="extensions" class="tile" title="Расширения"><svg viewBox="0 0 24 24"><path d="M9 4.5a2 2 0 1 1 4 0V6h4v4h-1.5a2 2 0 1 0 0 4H17v4.5H6V14h1.5a2 2 0 1 0 0-4H6V6h3z"/></svg><span>Расширения</span></button>
+    </div>
+    <hr />
+    <button data-m="shot"><svg viewBox="0 0 24 24"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/><circle cx="12" cy="12" r="3"/></svg>Скриншот<kbd>Ctrl+Shift+S</kbd></button>
+    <button data-m="reader"><svg viewBox="0 0 24 24"><path d="M3.5 5.5c2.8-.9 5.6-.6 8.5 1.2 2.9-1.8 5.7-2.1 8.5-1.2v13c-2.8-.9-5.6-.6-8.5 1.2-2.9-1.8-5.7-2.1-8.5-1.2z"/><path d="M12 6.7v13"/></svg>Режим чтения<kbd>F9</kbd></button>
+    <button data-m="notes"><svg viewBox="0 0 24 24"><path d="M6 3.5h9l3.5 3.5v13.5H6z"/><path d="M9 11h6M9 14.5h6M9 7.5h3"/></svg>Заметки<kbd id="notesCount"></kbd></button>
+    <button data-m="translate"><svg viewBox="0 0 24 24"><path d="M4 5h9M8.5 3v2M6 5c.6 3.5 3 6.3 6 7.5M11 5c-.8 3.6-3.4 6.6-7 8"/><path d="M13 21l4-9 4 9M14.5 17.5h5"/></svg>Перевести страницу</button>
+    <hr />
+    <div class="mgrid">
+      <button data-m="mini" class="tile" title="Окно с видео поверх игры"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2.5"/><path d="M8 20.5h8"/><rect x="11.5" y="9.5" width="6.5" height="4.5" rx="1" fill="currentColor" stroke="none"/></svg><span>Поверх игры</span></button>
+      <button data-m="pip" class="tile" title="Картинка в картинке (Alt+P)"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2.5"/><rect x="12" y="11.5" width="7" height="5.5" rx="1.2" fill="currentColor" stroke="none"/></svg><span>Картинка</span></button>
+    </div>
+    <hr />
+    <div class="mgrid g3">
+      <button data-m="netdiag" class="tile" title="Почему не открылся сайт — проверка"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.3-4.3M11 8v3.5M11 14h.01"/></svg><span>Не открылось?</span></button>
+      <button data-m="debug" class="tile" title="Журнал ошибок"><svg viewBox="0 0 24 24"><path d="M9 7.5V6a3 3 0 0 1 6 0v1.5M7 10a5 5 0 0 1 10 0v4a5 5 0 0 1-10 0zM12 10v9"/></svg><span>Журнал</span><kbd id="menuErrCount"></kbd></button>
+      <button data-m="settings" class="tile" title="Настройки"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2.8v2.4M12 18.8v2.4M4.2 7.5l2.1 1.2M17.7 15.3l2.1 1.2M4.2 16.5l2.1-1.2M17.7 8.7l2.1-1.2"/></svg><span>Настройки</span></button>
+    </div>
+  </div>
+
+  <!-- Закладки / история / загрузки -->
+  <div id="libPop" class="pop glass">
+    <div class="seg2" id="libTabs">
+      <button data-t="bookmarks">Закладки</button>
+      <button data-t="history">История</button>
+      <button data-t="downloads">Загрузки</button>
+    </div>
+    <input id="libSearch" class="lib-search" placeholder="Поиск" spellcheck="false" />
+    <div id="libList" class="lib-list"></div>
+    <div class="lib-foot">
+      <button id="libClear" class="btn ghost sm">Очистить историю</button>
+      <button id="libFolder" class="btn ghost sm">Открыть папку загрузок</button>
+    </div>
+  </div>
+
+  <!-- Расширения -->
+  <div id="extPop" class="pop glass">
+    <h4 style="margin-top:0">Расширения</h4>
+    <div class="inline">
+      <input id="extInput" class="lib-search" style="margin:0" placeholder="Ссылка из Chrome Web Store или ID" spellcheck="false" />
+      <button id="extInstall" class="btn primary sm">Установить</button>
+    </div>
+    <div id="extErr" class="err"></div>
+    <div id="extList" class="lib-list" style="margin-top:12px"></div>
+    <div class="muted sm" style="margin-top:10px;line-height:1.5">Лучше всего работают расширения, которые меняют сайты: YouTube, Twitch, тёмная тема. Сложные (например, менеджеры паролей) могут работать частично. В инкогнито расширения выключены.</div>
+  </div>
+
+  <!-- Перевод -->
+  <div id="trPop" class="pop glass small">
+    <div class="big" id="trTitle">Перевод страницы</div>
+    <div class="muted sm" id="trSub" style="margin:4px 0 12px">Google Переводчик, вёрстка сохраняется</div>
+    <button id="trToggle" class="btn primary wide">Перевести на русский</button>
+    <label class="switch-row">
+      <span id="trAlwaysLbl">Всегда переводить этот сайт</span>
+      <input type="checkbox" id="trAlways" class="switch" />
+    </label>
+  </div>
+
+  </div>
+
+  <!-- Командная строка (Ctrl+K) -->
+  <div id="palette" class="pop glass">
+    <input id="palInput" spellcheck="false" placeholder="Вкладки, действия, история… например «закрой ютуб» или «vpn»" />
+    <div id="palList"></div>
+  </div>
+
+  <!-- Ввод названия (группа, пространство) -->
+  <div id="askPop" class="pop glass small">
+    <div class="big" id="askTitle">Название</div>
+    <div style="display:flex;gap:6px;margin-top:12px"><input id="askInput" class="ask-input" maxlength="24" spellcheck="false" /><button class="btn primary sm" id="askOk">Готово</button></div>
+  </div>
+
+  <!-- Превью вкладки при наведении -->
+  <div id="tabPreview" class="glass"></div>
+
+  <!-- Почему не открылось -->
+  <div id="netPop" class="pop glass">
+    <div class="big">Почему не открылось?</div>
+    <div class="muted sm" id="netHost" style="margin:4px 0 12px"></div>
+    <div id="netVerdict" class="net-verdict"></div>
+    <div id="netChecks" class="net-checks"></div>
+    <div class="net-acts">
+      <button class="btn ghost sm" id="netRetry">Проверить ещё раз</button>
+      <button class="btn ghost sm" id="netClear">Очистить данные сайта</button>
+      <button class="btn primary sm" id="netReload">Перезагрузить</button>
+    </div>
+  </div>
+
+  <!-- Реклама -->
+  <div id="adPop" class="pop glass small">
+    <div class="big"><span id="adBig">0</span> заблокировано</div>
+    <div class="muted sm" style="margin:4px 0 12px">рекламы и трекеров на этой странице</div>
+    <label class="switch-row" style="margin-top:0">
+      <span id="adSiteLbl">Блокировать на этом сайте</span>
+      <input type="checkbox" id="adSite" class="switch" />
+    </label>
+  </div>
+
+
+  <!-- Скриншот -->
+  <div id="shotPop" class="pop glass menu">
+    <button data-shot="visible"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2.5"/></svg>Видимая часть</button>
+    <button data-shot="full"><svg viewBox="0 0 24 24"><rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="M9 7h6M9 11h6M9 15h4"/></svg>Вся страница с прокруткой</button>
+    <button data-shot="area"><svg viewBox="0 0 24 24"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/></svg>Выделить область</button>
+    <div class="muted sm" style="padding:6px 11px 4px">PNG сохраняется в «Изображения/Liquid» и копируется в буфер</div>
+  </div>
+  <div id="areaShot"><div class="hint">Выдели область мышкой · Esc — отмена</div><div class="sel"></div></div>
+  <div id="shotFlash"></div>
+
+
+  <!-- Заметки -->
+  <div id="notesPop" class="pop glass">
+    <h4 style="margin-top:0">Заметки</h4>
+    <input id="notesSearch" class="lib-search" style="margin-top:0" placeholder="Поиск по заметкам" spellcheck="false" />
+    <div id="notesList" class="lib-list"></div>
+    <div class="lib-foot">
+      <button id="notesExport" class="btn ghost sm">Сохранить в .md</button>
+    </div>
+  </div>
+
+  <div id="tabMenu" class="glass ctx"></div>
+
+
+  <div id="scrim"></div>
+  <div id="toast" class="glass"></div>
+  <div id="updCard" class="glass" role="status" aria-live="polite">
+    <div class="uc-head"><span class="uc-ico">⬇</span><div class="uc-titles"><b id="ucTitle"></b><span id="ucSub"></span></div><button id="ucClose" title="Скрыть">✕</button></div>
+    <div class="uc-bar"><i id="ucBar"></i></div>
+    <ul id="ucNotes"></ul>
+    <div class="uc-acts"><button id="ucLater" class="uc-sec">Позже</button><button id="ucRestart" class="uc-main">Перезапустить сейчас</button></div>
+  </div>
+
+  <script src="app.js"></script>
+  <script src="features.js"></script>
+  <script src="features2.js"></script>
+  <script src="diag.js"></script>
+  <script src="features3.js"></script>
+  <script src="features4.js"></script>
+  <script src="features5.js"></script>
+  <script src="motion.js"></script>
+</body>
+</html>
