@@ -184,6 +184,7 @@ impl Player {
         }
     }
     fn fullscreen(&mut self, ctx: &egui::Context, value: bool) {
+        if value && !self.state.active() { return; }
         self.fullscreen = value;
         ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(value));
     }
@@ -248,6 +249,32 @@ impl Player {
             None => {}
         }
     }
+    fn video_surface(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, rect: egui::Rect) {
+                ui.painter().rect_filled(rect, if self.fullscreen { 0. } else { 12. }, Color32::BLACK);
+                let show_video = self.state.active();
+                let scale = ctx.pixels_per_point();
+                let minimized = ctx.input(|i| i.viewport().minimized.unwrap_or(false));
+                if let Some(host) = self.host.as_mut() { host.place(rect, scale, show_video && !minimized); }
+                if self.state.active() {
+                    let viewport = Size { width: (rect.width() * scale).max(0.) as u32, height: (rect.height() * scale).max(0.) as u32 };
+                    if let Some(action) = self.upscale.tick(viewport, !minimized, matches!(self.state.phase, Phase::Playing)) {
+                        if self.port.as_mut().map_or(true, |port| port.send(self.state.session, action.clone()).is_err()) {
+                            self.upscale.command_failed(&action);
+                        }
+                    }
+                }
+                if !show_video {
+                    let message = match &self.state.phase {
+                        Phase::Idle if self.managed_pending => "Запуск медиадвижка…",
+                        Phase::Loading => "Открытие файла…",
+                        Phase::Error(_) => "Не удалось воспроизвести",
+                        Phase::Ended => "Воспроизведение завершено",
+                        _ => "Ctrl+O — открыть видео или музыку",
+                    };
+                    ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, message,
+                        egui::FontId::proportional(16.), theme::MUTED);
+                }
+    }
     fn controls(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let current = self.state.position;
         if let Some(duration) = self.state.duration.filter(|_| self.state.active()) {
@@ -306,6 +333,10 @@ impl eframe::App for Player {
         self.initialize(frame);
         self.poll();
         self.keyboard(ctx);
+        if self.fullscreen && (self.host.as_ref().is_some_and(|host| host.fullscreen_escape_down())
+            || matches!(self.state.phase, Phase::Idle | Phase::Ended | Phase::Error(_))) {
+            self.fullscreen(ctx, false);
+        }
         let width = ctx.screen_rect().width();
         if !self.fullscreen {
             egui::TopBottomPanel::top("title").exact_height(44.).show(ctx, |ui| {
@@ -334,36 +365,21 @@ impl eframe::App for Player {
                 });
             }
         }
+        if self.fullscreen {
+            egui::CentralPanel::default()
+                .frame(egui::Frame::new().fill(Color32::BLACK).inner_margin(0))
+                .show(ctx, |ui| {
+                    let rect = ui.max_rect();
+                    self.video_surface(ui, ctx, rect);
+                });
+        } else {
         egui::CentralPanel::default().show(ctx, |ui| {
             theme::panel().show(ui, |ui| {
                 let title = self.queue.active().and_then(|i| self.queue.items().get(i)).map(|p| name(p)).unwrap_or_else(|| "Выберите медиафайл".into());
                 ui.label(RichText::new(title).size(20.));
                 let video_height = (ui.available_height() - if width < 950. { 224. } else { 184. }).max(80.);
                 let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), video_height), egui::Sense::hover());
-                ui.painter().rect_filled(rect, 12., Color32::from_rgb(12, 14, 19));
-                let show_video = self.state.active();
-                let scale = ctx.pixels_per_point();
-                let minimized = ctx.input(|i| i.viewport().minimized.unwrap_or(false));
-                if let Some(host) = self.host.as_mut() { host.place(rect, scale, show_video && !minimized); }
-                if self.state.active() {
-                    let viewport = Size { width: (rect.width() * scale).max(0.) as u32, height: (rect.height() * scale).max(0.) as u32 };
-                    if let Some(action) = self.upscale.tick(viewport, !minimized, matches!(self.state.phase, Phase::Playing)) {
-                        if self.port.as_mut().map_or(true, |port| port.send(self.state.session, action.clone()).is_err()) {
-                            self.upscale.command_failed(&action);
-                        }
-                    }
-                }
-                if !show_video {
-                    let message = match &self.state.phase {
-                        Phase::Idle if self.managed_pending => "Запуск медиадвижка…",
-                        Phase::Loading => "Открытие файла…",
-                        Phase::Error(_) => "Не удалось воспроизвести",
-                        Phase::Ended => "Воспроизведение завершено",
-                        _ => "Ctrl+O — открыть видео или музыку",
-                    };
-                    ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, message,
-                        egui::FontId::proportional(16.), theme::MUTED);
-                }
+                self.video_surface(ui, ctx, rect);
                 self.controls(ui, ctx);
                 ui.horizontal_wrapped(|ui| self.upscale.ui(ui));
                 if let Phase::Error(e) = &self.state.phase { ui.colored_label(theme::DANGER, e); }
@@ -372,8 +388,9 @@ impl eframe::App for Player {
                 }
             });
         });
+        }
         if self.state.active() || matches!(self.state.phase, Phase::Loading) || self.picker.is_some() || self.host_exit.is_some() {
-            ctx.request_repaint_after(Duration::from_millis(100));
+            ctx.request_repaint_after(Duration::from_millis(if self.fullscreen { 50 } else { 100 }));
         }
     }
 }

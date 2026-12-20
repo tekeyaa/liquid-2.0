@@ -24,9 +24,11 @@ CUDA runtime or per-frame CPU readback added by this implementation.
 - Auto / economy: 256 MiB estimated shader-texture budget, safe input-size
   and viewport restrictions. Normally eligible for 720p input on a larger display,
   not 1080p -> 4K.
-- 4K: 512 MiB estimated shader-texture budget, allows 1080p -> 4K when GPU and
+- ArtCNN 4K: 512 MiB estimated shader-texture budget, allows 1080p -> 4K when GPU and
   viewport support it. Estimates do NOT establish actual available/used VRAM.
-- Audio, known HDR formats, hidden/minimized windows, 4K input, source above
+- NVIDIA RTX VSR: separate driver-requested D3D11 filter, not an ArtCNN VRAM estimate.
+  See RTX-VSR.md.
+- For ArtCNN, audio, known HDR formats, hidden/minimized windows, 4K input, source above
   1080p pixel count, or viewport with insufficient scale do not run the shader.
   A worker-side native window-state check removes the shader when minimized
   even if the UI isn't rendering. Some occluded/hidden browser tabs will need
@@ -65,8 +67,7 @@ render hook that accepts GPU frame surfaces and visibility state, and reuses a
 single GPU device/render graph when possible. Keep captions, controls and web
 content unmodified by the model. The same policy module can be reused; the
 GLSL shader backend will need a compatible renderer or a port to a supported
-GPU compute backend. LiveActionSR and RTX VSR remain future adapters, not fake
-controls in this release.
+GPU compute backend. LiveActionSR remains a future adapter. RTX VSR now has a separate local-player driver adapter; see RTX-VSR.md.
 
 ## Windows verification
 

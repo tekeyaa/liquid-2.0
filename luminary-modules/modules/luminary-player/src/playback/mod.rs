@@ -1,5 +1,5 @@
 use std::path::PathBuf;
-use crate::upscale::{Source, RenderStats};
+use crate::upscale::{Source, RenderStats, RtxScale, Size};
 
 #[cfg(windows)]
 pub mod mpv;
@@ -29,6 +29,7 @@ pub enum Action {
     Repeat(bool),
     SetUpscale { enabled: bool, revision: u32 },
     UpscaleStats { revision: u32 },
+    SetRtx { scale: Option<RtxScale>, revision: u32 },
 }
 
 #[derive(Clone, Debug)]
@@ -49,6 +50,11 @@ pub enum Update {
     UpscaleApplied { revision: u32, enabled: bool, ok: bool },
     UpscaleStats { revision: u32, stats: Option<RenderStats> },
     UpscaleSuspended { revision: u32, ok: bool },
+    RtxApplied { revision: u32, enabled: bool, ok: bool },
+    RtxSuspended { revision: u32, ok: bool },
+    NativeD3d11(bool),
+    VideoOutput(Option<Size>),
+    DroppedFrames(Option<u64>),
 }
 
 #[derive(Clone, Debug)]

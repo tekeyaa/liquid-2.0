@@ -1,6 +1,6 @@
 //! Windows mpv process adapter. IPC and file validation run off the UI thread.
 use super::{Action, Event, PlaybackPort, SessionId, Update};
-use crate::upscale::{RenderStats, Source, Size, MODEL_BYTES};
+use crate::upscale::{RenderStats, RtxScale, Source, Size, MODEL_BYTES};
 use serde_json::{json, Value};
 use std::{
     fs::{File, OpenOptions},
@@ -80,7 +80,7 @@ struct Running {
     pending: Vec<Value>,
     loaded: bool,
     shader_dir: Option<tempfile::TempDir>,
-    upscale_revision: Option<u32>,
+    upscale_revision: Option<(u32, bool)>, // revision, RTX rather than ArtCNN
 }
 impl Drop for Running {
     fn drop(&mut self) {
@@ -144,7 +144,7 @@ fn launch(hwnd: usize, session: SessionId, path: Option<PathBuf>, volume: f64, m
         return Err(format!("Не удалось изолировать жизненный цикл движка: {e}"));
     }
     let mut pending = Vec::new();
-    for (i, prop) in ["pause", "time-pos", "duration", "volume", "mute", "paused-for-cache", "video-params", "container-fps"].iter().enumerate() {
+    for (i, prop) in ["pause", "time-pos", "duration", "volume", "mute", "paused-for-cache", "video-params", "container-fps", "hwdec-current", "video-out-params", "frame-drop-count"].iter().enumerate() {
         pending.push(json!({"command":["observe_property", i + 1, prop]}));
     }
     pending.extend([
@@ -175,7 +175,7 @@ fn action_json(action: Action) -> Option<Value> {
     })
 }
 // Request IDs are unique per mode transition. Ignore late responses from old revisions.
-fn ai_request(revision: u32, kind: u64) -> u64 { 1000 + u64::from(revision) * 4 + kind }
+fn ai_request(revision: u32, kind: u64) -> u64 { 1000 + u64::from(revision) * 8 + kind }
 
 fn upscale_command(r: &mut Running, enabled: bool, revision: u32) -> Result<Value, String> {
     let shaders = if enabled {
@@ -192,6 +192,18 @@ fn upscale_command(r: &mut Running, enabled: bool, revision: u32) -> Result<Valu
         "request_id":ai_request(revision, if enabled { 0 } else { 1 })}))
 }
 
+fn rtx_command(scale: Option<RtxScale>, revision: u32) -> Value {
+    // All values are fixed or produced by the bounded scale type. No user paths or commands.
+    match scale {
+        Some(scale) => json!({"command":["vf","add",format!("@luminary-rtx:d3d11vpp=scale={:.2}:scaling-mode=nvidia", scale.factor())],
+            "request_id":ai_request(revision, 4)}),
+        None => json!({"command":["vf","remove","@luminary-rtx"],"request_id":ai_request(revision, 5)}),
+    }
+}
+fn output_size(data: &Value) -> Option<Size> {
+    Some(Size { width: u32::try_from(data["w"].as_u64()?).ok()?,
+        height: u32::try_from(data["h"].as_u64()?).ok()? })
+}
 fn source(data: &Value) -> Option<Source> {
     let w = u32::try_from(data["w"].as_u64()?).ok()?;
     let h = u32::try_from(data["h"].as_u64()?).ok()?;
@@ -220,12 +232,14 @@ fn render_stats(data: &Value) -> Option<RenderStats> {
 fn upscale_response(value: &Value) -> Option<Update> {
     let id = value["request_id"].as_u64()?;
     if id < 1000 { return None; }
-    let revision = u32::try_from((id - 1000) / 4).ok()?;
+    let revision = u32::try_from((id - 1000) / 8).ok()?;
     let ok = value["error"].as_str() == Some("success");
-    match (id - 1000) % 4 {
+    match (id - 1000) % 8 {
         kind @ (0 | 1) => Some(Update::UpscaleApplied { revision, enabled: kind == 0, ok }),
         2 => Some(Update::UpscaleStats { revision, stats: if ok { render_stats(&value["data"]) } else { None } }),
         3 => Some(Update::UpscaleSuspended { revision, ok }),
+        kind @ (4 | 5) => Some(Update::RtxApplied { revision, enabled: kind == 4, ok }),
+        6 => Some(Update::RtxSuspended { revision, ok }),
         _ => None,
     }
 }
@@ -254,6 +268,9 @@ fn read_events(reader: File, session: SessionId, tx: Sender<Event>, life: Sender
                 Some("paused-for-cache") => data.as_bool().map(Update::Buffering),
                 Some("video-params") => Some(Update::VideoSource(source(data))),
                 Some("container-fps") => Some(Update::VideoFps(data.as_f64())),
+                Some("hwdec-current") => Some(Update::NativeD3d11(data.as_str() == Some("d3d11va"))),
+                Some("video-out-params") => Some(Update::VideoOutput(output_size(data))),
+                Some("frame-drop-count") => Some(Update::DroppedFrames(data.as_u64())),
                 _ => None,
             },
             _ if value["request_id"].as_u64().is_some_and(|id| id >= 1000) => upscale_response(&value),
@@ -305,9 +322,13 @@ fn supervise(hwnd: usize, requests: Receiver<Request>, events: Sender<Event>, la
             Ok(Request::Command(session, action)) => {
                 if let Some(r) = running.as_mut().filter(|r| r.session == session) {
                     let v = match action {
+                        Action::SetUpscale { enabled, revision } if enabled && r.upscale_revision.is_some_and(|(_, rtx)| rtx) => {
+                            send_event(&events, session, Update::UpscaleApplied { revision, enabled, ok: false });
+                            None
+                        }
                         Action::SetUpscale { enabled, revision } => match upscale_command(r, enabled, revision) {
                             Ok(v) => {
-                                r.upscale_revision = enabled.then_some(revision);
+                                r.upscale_revision = enabled.then_some((revision, false));
                                 Some(v)
                             }
                             Err(_) => {
@@ -315,6 +336,16 @@ fn supervise(hwnd: usize, requests: Receiver<Request>, events: Sender<Event>, la
                                 None
                             }
                         },
+                        Action::SetRtx { scale, revision } => {
+                            let enabled = scale.is_some();
+                            if enabled && r.upscale_revision.is_some_and(|(_, rtx)| !rtx) {
+                                send_event(&events, session, Update::RtxApplied { revision, enabled, ok: false });
+                                None
+                            } else {
+                                r.upscale_revision = enabled.then_some((revision, true));
+                                Some(rtx_command(scale, revision))
+                            }
+                        }
                         Action::UpscaleStats { revision } => Some(json!({"command":["get_property","vo-passes"],
                             "request_id":ai_request(revision, 2)})),
                         other => action_json(other),
@@ -365,12 +396,16 @@ fn supervise(hwnd: usize, requests: Receiver<Request>, events: Sender<Event>, la
             }
             // Native window state is observed on the worker too: egui may stop repainting
             // while minimized. This removes the shader even without UI ticks.
-            if let Some(revision) = r.upscale_revision {
+            if let Some((revision, rtx)) = r.upscale_revision {
                 let root = unsafe { GetAncestor(hwnd as _, GA_ROOT) };
                 let hidden = root.is_null() || unsafe { IsIconic(root) != 0 || IsWindowVisible(root) == 0 };
                 if hidden {
                     if let Some(writer) = r.writer.as_ref() {
-                        let clear = json!({"command":["set_property","glsl-shaders",[]],"request_id":ai_request(revision, 3)});
+                        let clear = if rtx {
+                            json!({"command":["vf","remove","@luminary-rtx"],"request_id":ai_request(revision, 6)})
+                        } else {
+                            json!({"command":["set_property","glsl-shaders",[]],"request_id":ai_request(revision, 3)})
+                        };
                         if writer.try_send(clear).is_ok() { r.upscale_revision = None; }
                     }
                 }
@@ -409,4 +444,15 @@ mod upscale_ipc_tests {
         assert!(hdr.hdr);
         assert_eq!(hdr.display, Size { width: 1920, height: 1080 });
     }
+    #[test]
+    fn rtx_command_is_bounded_and_removes_only_our_filter() {
+        let scale = RtxScale::from_quarters(8).unwrap();
+        let cmd = rtx_command(Some(scale), 2);
+        assert_eq!(cmd["command"][2], "@luminary-rtx:d3d11vpp=scale=2.00:scaling-mode=nvidia");
+        let removed = rtx_command(None, 3);
+        assert_eq!(removed["command"][2], "@luminary-rtx");
+        assert!(matches!(upscale_response(&json!({"request_id":ai_request(2, 4),"error":"success"})),
+            Some(Update::RtxApplied { revision: 2, enabled: true, ok: true })));
+    }
+
 }

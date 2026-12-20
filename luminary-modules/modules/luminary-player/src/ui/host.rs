@@ -4,7 +4,8 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::ptr::{null, null_mut};
 use windows_sys::Win32::{
     Foundation::HWND,
-    UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, SetWindowPos, ShowWindow,
+    UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_ESCAPE},
+    UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, GetAncestor, GetForegroundWindow, GA_ROOT, SetWindowPos, ShowWindow,
         SWP_NOACTIVATE, SWP_SHOWWINDOW, SW_HIDE, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS},
 };
 pub struct VideoHost { hwnd: HWND, last: Option<[i32; 4]> }
@@ -20,6 +21,15 @@ impl VideoHost {
         Ok(Self { hwnd, last: None })
     }
     pub fn id(&self) -> usize { self.hwnd as usize }
+    /// Escape fallback only while this player's root window is in the foreground.
+    /// No background hotkeys, hooks, key logging or monitoring other apps.
+    pub fn fullscreen_escape_down(&self) -> bool {
+        unsafe {
+            let root = GetAncestor(self.hwnd, GA_ROOT);
+            let foreground = GetForegroundWindow();
+            !root.is_null() && foreground == root && GetAsyncKeyState(i32::from(VK_ESCAPE)) < 0
+        }
+    }
     pub fn place(&mut self, rect: egui::Rect, scale: f32, visible: bool) {
         if !visible {
             if self.last.take().is_some() { unsafe { ShowWindow(self.hwnd, SW_HIDE); } }

@@ -1,6 +1,6 @@
 param(
     [Parameter(Mandatory=$true)][int]$PlayerPid,
-    [ValidateSet('off','eco','4k')][string]$Mode = 'off',
+    [ValidateSet('off','eco','4k','rtx')][string]$Mode = 'off',
     [ValidateRange(5,300)][int]$Seconds = 30,
     [string]$Output = "upscale-$Mode.csv"
 )
