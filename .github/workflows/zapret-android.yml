@@ -1,0 +1,47 @@
+name: Luminary Zapret Android APK
+on:
+  workflow_dispatch:
+  push:
+    branches: [feature/luminary-zapret]
+    paths:
+      - 'luminary-zapret-android/**'
+      - 'luminary-modules/modules/luminary-zapret/**'
+      - '.github/workflows/zapret-android.yml'
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Android build tools
+        run: |
+          sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+      - name: Install Rust and cargo-apk
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup target add aarch64-linux-android --toolchain stable
+          cargo +stable install cargo-apk --locked
+      - name: Build signed debug APK
+        working-directory: luminary-zapret-android
+        run: cargo +stable apk build
+      - name: Verify APK signature and manifest
+        working-directory: luminary-zapret-android
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          apk="$(find target -type f -name '*.apk' -print -quit)"
+          test -n "$apk"
+          cp "$apk" dist/Luminary-Zapret-Android-arm64.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose dist/Luminary-Zapret-Android-arm64.apk
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging dist/Luminary-Zapret-Android-arm64.apk
+          sha256sum dist/Luminary-Zapret-Android-arm64.apk > dist/SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Luminary-Zapret-Android-arm64
+          path: luminary-zapret-android/dist/
+          if-no-files-found: error
+          retention-days: 30

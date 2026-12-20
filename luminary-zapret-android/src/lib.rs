@@ -1,0 +1,232 @@
+use eframe::egui::{self, Color32, RichText};
+use luminary_zapret::adaptive;
+use luminary_zapret::policy::{Decision, Observation, Route};
+use std::sync::mpsc::{self, Receiver};
+use tokio::sync::oneshot;
+
+const GOLD: Color32 = Color32::from_rgb(225, 188, 118);
+const GREEN: Color32 = Color32::from_rgb(119, 207, 165);
+const MUTED: Color32 = Color32::from_rgb(150, 155, 162);
+
+struct Report {
+    name: &'static str,
+    observations: Vec<Observation>,
+    decision: Decision,
+}
+
+enum Event {
+    Report(Report),
+    Done(&'static str),
+}
+
+struct ProbeApp {
+    logo: Option<egui::TextureHandle>,
+    reports: Vec<Report>,
+    events: Option<Receiver<Event>>,
+    cancel: Option<oneshot::Sender<()>>,
+    status: &'static str,
+}
+
+impl ProbeApp {
+    fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        let ctx = &cc.egui_ctx;
+        let mut visuals = egui::Visuals::dark();
+        visuals.panel_fill = Color32::from_rgb(18, 19, 23);
+        visuals.window_fill = Color32::from_rgb(25, 27, 32);
+        visuals.selection.bg_fill = Color32::from_rgb(84, 68, 42);
+        ctx.set_visuals(visuals);
+        let mut style = (*ctx.style()).clone();
+        style.spacing.item_spacing = egui::vec2(8.0, 10.0);
+        style.spacing.interact_size.y = 44.0;
+        ctx.set_style(style);
+        let logo = image::load_from_memory(include_bytes!(
+            "../../luminary-modules/modules/luminary-zapret/assets/logo-star.png"
+        ))
+        .ok()
+        .map(|img| {
+            let rgba = img.to_rgba8();
+            let size = [rgba.width() as usize, rgba.height() as usize];
+            ctx.load_texture(
+                "luminary-star",
+                egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw()),
+                egui::TextureOptions::LINEAR,
+            )
+        });
+        Self {
+            logo,
+            reports: Vec::new(),
+            events: None,
+            cancel: None,
+            status: "Готов к проверке",
+        }
+    }
+
+    fn start(&mut self, ctx: &egui::Context) {
+        let (tx, rx) = mpsc::channel();
+        let (cancel, mut cancelled) = oneshot::channel();
+        let ctx = ctx.clone();
+        let worker = std::thread::Builder::new()
+            .name("network-probe".to_owned())
+            .spawn(move || {
+                let status = match tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                {
+                    Ok(runtime) => runtime.block_on(async {
+                        tokio::select! {
+                            _ = &mut cancelled => "Проверка отменена",
+                            result = adaptive::run(|name, observations, decision| {
+                                let _ = tx.send(Event::Report(Report {
+                                    name, observations, decision,
+                                }));
+                                ctx.request_repaint();
+                            }) => if result.is_ok() {
+                                "Проверка завершена"
+                            } else {
+                                "Ошибка запуска или завершения проверки"
+                            },
+                        }
+                    }),
+                    Err(_) => "Не удалось запустить сетевой модуль",
+                };
+                log::info!("Diagnostic worker finished: {status}");
+                let _ = tx.send(Event::Done(status));
+                ctx.request_repaint();
+            });
+        if worker.is_err() {
+            self.status = "Не удалось запустить проверку";
+            return;
+        }
+        self.reports.clear();
+        self.events = Some(rx);
+        self.cancel = Some(cancel);
+        self.status = "Проверяю соединения…";
+    }
+
+    fn receive(&mut self) {
+        let mut done = None;
+        if let Some(rx) = &self.events {
+            loop {
+                match rx.try_recv() {
+                    Ok(Event::Report(report)) => self.reports.push(report),
+                    Ok(Event::Done(status)) => {
+                        done = Some(status);
+                        break;
+                    }
+                    Err(mpsc::TryRecvError::Empty) => break,
+                    Err(mpsc::TryRecvError::Disconnected) => {
+                        done = Some("Сетевой модуль остановился");
+                        break;
+                    }
+                }
+            }
+        }
+        if let Some(status) = done {
+            self.events = None;
+            self.cancel = None;
+            self.status = status;
+        }
+    }
+}
+
+impl eframe::App for ProbeApp {
+    fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        self.receive();
+        egui::CentralPanel::default().show(ctx, |ui| {
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                ui.add_space(12.0);
+                ui.horizontal(|ui| {
+                    if let Some(logo) = &self.logo {
+                        ui.image((logo.id(), egui::vec2(42.0, 42.0)));
+                    }
+                    ui.vertical(|ui| {
+                        ui.label(RichText::new("LUMINARY").size(23.0).strong().color(GOLD));
+                        ui.label(RichText::new("ZAPRET · Android").size(15.0).color(MUTED));
+                    });
+                });
+                ui.separator();
+                ui.heading("Диагностика сети");
+                ui.label("Проверка HTTPS через прямое соединение и два локальных пробных маршрута.");
+                if self.events.is_none() {
+                    if ui.add_sized(
+                        [ui.available_width(), 48.0],
+                        egui::Button::new(RichText::new("Проверить сеть").strong().color(Color32::BLACK))
+                            .fill(GOLD),
+                    ).clicked() {
+                        self.start(ctx);
+                    }
+                } else if ui.add_enabled(
+                    self.cancel.is_some(), egui::Button::new("Остановить"),
+                ).clicked() {
+                    if let Some(cancel) = self.cancel.take() {
+                        let _ = cancel.send(());
+                    }
+                    self.status = "Останавливаю…";
+                }
+                ui.label(RichText::new(self.status).color(GOLD));
+                ui.add(egui::ProgressBar::new(
+                    self.reports.len() as f32 / adaptive::SITES.len() as f32,
+                ).text(format!("{} / {}", self.reports.len(), adaptive::SITES.len())));
+                for (name, _) in adaptive::SITES {
+                    egui::Frame::group(ui.style())
+                        .fill(Color32::from_rgb(25, 27, 32))
+                        .show(ui, |ui| {
+                            ui.set_min_width((ui.available_width() - 12.0).max(0.0));
+                            ui.label(RichText::new(*name).size(18.0).strong());
+                            if let Some(report) = self.reports.iter().find(|r| r.name == *name) {
+                                for route in [Route::Direct, Route::Early, Route::Midpoint] {
+                                    ui.label(RichText::new(route.label()).color(MUTED));
+                                    for obs in report.observations.iter().filter(|o| o.route == route) {
+                                        let status = obs.status.map_or_else(
+                                            || "Нет ответа".to_owned(), |code| format!("HTTP {code}"),
+                                        );
+                                        let applied = if route != Route::Direct {
+                                            if obs.applied { " · применён" } else { " · не применён" }
+                                        } else { "" };
+                                        ui.label(RichText::new(format!(
+                                            "{status} · {} мс{applied}", obs.elapsed_ms
+                                        )).color(if obs.is_candidate_success() { GREEN } else { MUTED }));
+                                    }
+                                }
+                                let result = match report.decision {
+                                    Decision::KeepDirect => "Прямое соединение работает".to_owned(),
+                                    Decision::Candidate(route) => format!("Кандидат: {}", route.label()),
+                                    Decision::Inconclusive => "Нет надёжного кандидата".to_owned(),
+                                };
+                                ui.label(RichText::new(result).color(GOLD).strong());
+                            } else {
+                                ui.label(RichText::new("Ожидает проверки").color(MUTED));
+                            }
+                        });
+                }
+                ui.separator();
+                ui.label(RichText::new("Только диагностика. Не меняет системную сеть, не открывает сайты и не проверяет воспроизведение видео. TLS-проверка включена.").small().color(MUTED));
+                ui.add_space(20.0);
+            });
+        });
+    }
+}
+
+impl Drop for ProbeApp {
+    fn drop(&mut self) {
+        if let Some(cancel) = self.cancel.take() {
+            let _ = cancel.send(());
+        }
+    }
+}
+
+#[no_mangle]
+fn android_main(app: android_activity::AndroidApp) {
+    android_logger::init_once(android_logger::Config::default().with_tag("LuminaryZapret"));
+    let options = eframe::NativeOptions {
+        android_app: Some(app),
+        ..Default::default()
+    };
+    if let Err(error) = eframe::run_native(
+        "Luminary Zapret",
+        options,
+        Box::new(|cc| Ok(Box::new(ProbeApp::new(cc)))),
+    ) {
+        log::error!("GUI startup failed: {error}");
+    }
+}
