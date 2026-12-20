@@ -546,6 +546,14 @@ impl Browser {
                     self.restart_for_update = true;
                 }
             }
+            Command::ToggleSettings => {
+                self.chrome.toggle_settings();
+                self.set_page_focus(false);
+                self.mouse_left();
+                self.gui.egui_ctx.memory_mut(|m| {
+                    if let Some(id) = m.focused() { m.surrender_focus(id); }
+                });
+            }
             Command::Settings(mut settings) => {
                 if self.private { settings.record_history = false; }
                 self.profile.borrow_mut().settings = settings;
@@ -589,7 +597,8 @@ impl Browser {
     }
 
     fn over_page(&self) -> bool {
-        self.chrome.viewport.zip(self.mouse).is_some_and(|(rect, pos)| rect.contains(pos))
+        !self.chrome.settings_open &&
+            self.chrome.viewport.zip(self.mouse).is_some_and(|(rect, pos)| rect.contains(pos))
     }
 
     fn mouse_left(&mut self) {
@@ -611,6 +620,14 @@ impl Browser {
 
     fn shortcut(&mut self, key: KeyCode) -> bool {
         let command = if cfg!(target_os = "macos") { self.modifiers.super_key() } else { self.modifiers.control_key() };
+        // Browser shortcuts cannot act on the page behind the settings modal.
+        if self.chrome.settings_open {
+            if command && key == KeyCode::Comma {
+                self.command(Command::ToggleSettings);
+                return true;
+            }
+            return false; // Escape and navigation keys belong to egui.
+        }
         if command && self.modifiers.shift_key() && key == KeyCode::KeyN {
             self.command(Command::PrivateWindow);
             return true;
@@ -626,7 +643,7 @@ impl Browser {
             (true, _, KeyCode::KeyW) => self.command(Command::Close(self.selected)),
             (true, _, KeyCode::KeyR) | (_, _, KeyCode::F5) => self.command(Command::Reload),
             (true, _, KeyCode::KeyH) => self.command(Command::Shelf(chrome::Shelf::History)),
-            (true, _, KeyCode::Comma) => self.command(Command::Shelf(chrome::Shelf::Settings)),
+            (true, _, KeyCode::Comma) => self.command(Command::ToggleSettings),
             (true, _, KeyCode::KeyD) => self.command(Command::Bookmark),
             (_, true, KeyCode::ArrowLeft) => self.command(Command::Back),
             (_, true, KeyCode::ArrowRight) => self.command(Command::Forward),
@@ -704,7 +721,7 @@ impl Browser {
             }
             WindowEvent::KeyboardInput { event, .. } => {
                 let toolbar_focused = self.gui.egui_ctx.memory(|m| m.focused().is_some());
-                if self.page_focus && !toolbar_focused && !response.consumed && self.chrome.viewport.is_some() {
+                if !self.chrome.settings_open && self.page_focus && !toolbar_focused && !response.consumed && self.chrome.viewport.is_some() {
                     self.active().view.notify_input_event(InputEvent::Keyboard(input::keyboard(&event, self.modifiers)));
                 }
             }

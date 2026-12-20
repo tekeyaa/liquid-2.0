@@ -7,10 +7,10 @@ use winit::dpi::PhysicalSize;
 use crate::{address::HOME, engine::Tab, profile::Profile, features::settings::{Settings, Theme, SearchEngine}};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Shelf { History, Bookmarks, Settings }
+pub enum Shelf { History, Bookmarks }
 
 pub enum Command {
-    NewTab, NewWindow, PrivateWindow, Settings(Settings), RemoveHistory(String), BeginDrag(usize), Detach(usize), Close(usize), Select(usize), Go(String), Back, Forward, Reload,
+    NewTab, NewWindow, PrivateWindow, ToggleSettings, Settings(Settings), RemoveHistory(String), BeginDrag(usize), Detach(usize), Close(usize), Select(usize), Go(String), Back, Forward, Reload,
     Bookmark, Home, ClearHistory, RemoveBookmark(String), Shelf(Shelf), RestartToUpdate,
 }
 
@@ -19,6 +19,7 @@ pub struct Chrome {
     pub edited: bool,
     pub focus_address: bool,
     pub shelf: Option<Shelf>,
+    pub settings_open: bool,
     pub viewport: Option<egui::Rect>,
     pub home_query: String,
     menu_open: bool,
@@ -30,7 +31,7 @@ pub struct Chrome {
 impl Default for Chrome {
     fn default() -> Self {
         Self { address: String::new(), edited: false, focus_address: true,
-            shelf: None, viewport: None, home_query: String::new(),
+            shelf: None, settings_open: false, viewport: None, home_query: String::new(),
             menu_open: false, shelf_query: String::new(), confirm_clear: false, dark: initial_dark() }
     }
 }
@@ -164,7 +165,7 @@ fn specular(ui: &egui::Ui, rect: egui::Rect, radius: f32, p: &Palette) {
 
 // Original line icons, rendered by egui (no icon fonts or web chrome).
 #[derive(Clone, Copy)]
-enum Glyph { Back, Forward, Reload, Plus, Close, Bookmark, Menu, Search, Go, Home }
+enum Glyph { Back, Forward, Reload, Plus, Close, Bookmark, Menu, Search, Go, Home, Settings }
 fn icon(ui: &mut egui::Ui, p: &Palette, glyph: Glyph, tooltip: &str, enabled: bool, selected: bool, size: f32) -> bool {
     let (r, response) = ui.allocate_exact_size(Vec2::splat(size), if enabled { egui::Sense::click() } else { egui::Sense::hover() });
     let response = response.on_hover_text(tooltip);
@@ -198,6 +199,14 @@ fn icon(ui: &mut egui::Ui, p: &Palette, glyph: Glyph, tooltip: &str, enabled: bo
                 pt(0.0,2.0),pt(-4.5,6.0),pt(-4.5,-6.0)];
             painter.add(egui::Shape::line(points,s));
         }
+        Glyph::Settings => {
+            painter.circle_stroke(c, 4.0, s);
+            for i in 0..8 {
+                let t = i as f32 * std::f32::consts::TAU / 8.0;
+                let (sin, cos) = t.sin_cos();
+                painter.line_segment([pt(cos*5.0,sin*5.0),pt(cos*8.0,sin*8.0)],s);
+            }
+        }
         Glyph::Menu => { for x in [-5.0,0.0,5.0] { painter.circle_filled(pt(x,0.0),1.25,color); } }
         Glyph::Search => { painter.circle_stroke(pt(-1.5,-1.5),4.8,s); line((2.0,2.0),(6.0,6.0)); }
         Glyph::Home => { line((-6.0,0.0),(0.0,-6.0)); line((0.0,-6.0),(6.0,0.0)); line((-4.0,-2.0),(-4.0,6.0)); line((-4.0,6.0),(4.0,6.0)); line((4.0,6.0),(4.0,-2.0)); }
@@ -217,26 +226,94 @@ fn brand(ui: &mut egui::Ui, p: &Palette, size: f32) {
     ui.painter().add(egui::Shape::mesh(mesh));
 }
 
-fn settings_panel(ui: &mut egui::Ui, current: Settings, private: bool, commands: &mut Vec<Command>) {
+// A native, centered overlay in the existing browser window. The underlying
+// page keeps its full viewport; the modal owns interaction until dismissed.
+fn settings_dialog(
+    ctx: &egui::Context, p: &Palette, current: Settings, private: bool,
+    commands: &mut Vec<Command>,
+) -> bool {
     let mut next = current;
-    egui::ScrollArea::vertical().show(ui, |ui| {
-        ui.heading("Appearance");
-        ui.radio_value(&mut next.theme, Theme::Dark, "Dark");
-        ui.radio_value(&mut next.theme, Theme::Light, "Light");
-        ui.separator();
-        ui.heading("Search engine");
-        for engine in [SearchEngine::DuckDuckGo, SearchEngine::Google, SearchEngine::Bing] {
-            ui.radio_value(&mut next.search, engine, engine.label());
-        }
-        ui.separator();
-        ui.heading("History & privacy");
-        ui.add_enabled_ui(!private, |ui| { ui.checkbox(&mut next.record_history, "Save browsing history"); });
-        if private { ui.label("Preferences apply to this private session only."); }
-        else { ui.label("Turning off history does not delete existing entries."); }
-        ui.separator();
-        ui.label(format!("Luminary {}", env!("CARGO_PKG_VERSION")));
-    });
+    let mut close = false;
+    let screen = ctx.content_rect();
+    let width = (screen.width() - 64.0).clamp(160.0, 508.0);
+    let response = egui::Modal::new(egui::Id::new("luminary-settings-dialog"))
+        .backdrop_color(Color32::from_black_alpha(125))
+        .frame(glass(p, false, 24, egui::Margin::same(20)))
+        .show(ctx, |ui| {
+            ui.set_width(width);
+            ui.spacing_mut().item_spacing = Vec2::new(10.0, 10.0);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Settings").size(26.0).strong().color(p.ink));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    close |= icon(ui, p, Glyph::Close, "Close settings", true, false, 32.0);
+                });
+            });
+            ui.separator();
+            egui::ScrollArea::vertical()
+                .id_salt("settings-content")
+                .max_height((screen.height() - 160.0).max(64.0).min(450.0))
+                .show(ui, |ui| {
+                    ui.label(RichText::new("Appearance").size(18.0).strong());
+                    ui.label(RichText::new("Browser theme").color(p.muted));
+                    ui.horizontal(|ui| {
+                        let card_width = ((ui.available_width() - 10.0) / 2.0).max(50.0);
+                        for (theme, label, colors) in [
+                            (Theme::Dark, "Dark", [Color32::from_rgb(35,38,44), Color32::from_rgb(71,73,80)]),
+                            (Theme::Light, "Light", [Color32::from_rgb(226,224,220), Color32::WHITE]),
+                        ] {
+                            let selected = next.theme == theme;
+                            let (rect, hit) = ui.allocate_exact_size(Vec2::new(card_width, 98.0), egui::Sense::click());
+                            let painter = ui.painter();
+                            painter.rect_filled(rect, 14.0, if selected { p.active } else { p.glass });
+                            painter.rect_stroke(rect, 14.0,
+                                Stroke::new(if selected || hit.has_focus() { 2.0 } else { 1.0 }, if selected || hit.hovered() || hit.has_focus() { p.accent } else { p.edge }),
+                                egui::StrokeKind::Inside);
+                            let preview = egui::Rect::from_min_max(rect.min + Vec2::new(9.0,9.0), Pos2::new(rect.right()-9.0,rect.top()+64.0));
+                            painter.rect_filled(preview, 7.0, colors[0]);
+                            painter.rect_filled(egui::Rect::from_min_size(preview.min+Vec2::new(5.0,5.0),
+                                Vec2::new((preview.width()-10.0).max(1.0),7.0)), 3.0, colors[1]);
+                            painter.rect_filled(egui::Rect::from_min_size(Pos2::new(preview.left()+5.0,preview.top()+17.0),
+                                Vec2::new((preview.width()-10.0).max(1.0), (preview.height()-22.0).max(1.0))), 4.0, colors[1]);
+                            painter.text(Pos2::new(rect.left()+12.0,rect.bottom()-17.0),egui::Align2::LEFT_CENTER,
+                                label,egui::FontId::proportional(14.0),p.ink);
+                            if selected {
+                                let dot = Pos2::new(rect.right()-15.0,rect.bottom()-17.0);
+                                painter.circle_filled(dot, 5.0, p.accent);
+                            }
+                            if hit.on_hover_text(label).clicked() { next.theme = theme; }
+                        }
+                    });
+                    ui.add_space(8.0);
+                    ui.separator();
+                    ui.label(RichText::new("Search").size(18.0).strong());
+                    ui.label(RichText::new("Default search engine").color(p.muted));
+                    for engine in [SearchEngine::DuckDuckGo, SearchEngine::Google, SearchEngine::Bing] {
+                        ui.radio_value(&mut next.search, engine, engine.label());
+                    }
+                    ui.add_space(8.0);
+                    ui.separator();
+                    ui.label(RichText::new("History & privacy").size(18.0).strong());
+                    ui.add_enabled_ui(!private, |ui| {
+                        ui.checkbox(&mut next.record_history, "Save browsing history");
+                    });
+                    ui.label(RichText::new(if private {
+                        "Preferences apply to this private session only."
+                    } else {
+                        "Turning off history does not delete existing entries."
+                    }).color(p.muted));
+                });
+            ui.separator();
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Changes apply immediately").small().color(p.muted));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    close |= ui.add_sized([92.0, 36.0], egui::Button::new(
+                        RichText::new("Done").strong().color(p.gradient[0])).fill(p.accent)
+                        .corner_radius(12.0)).clicked();
+                });
+            });
+        });
     if next != current { commands.push(Command::Settings(next)); }
+    close || response.should_close()
 }
 
 fn tab_caption(tab: &Tab) -> String {
@@ -247,6 +324,12 @@ fn tab_caption(tab: &Tab) -> String {
 }
 
 impl Chrome {
+    pub fn toggle_settings(&mut self) {
+        self.settings_open = !self.settings_open;
+        self.menu_open = false;
+        self.focus_address = false;
+    }
+
     pub fn toggle_shelf(&mut self, shelf: Shelf) {
         self.shelf = (self.shelf != Some(shelf)).then_some(shelf);
         self.shelf_query.clear();
@@ -323,7 +406,7 @@ impl Chrome {
                     });
                     specular(ui,nav.response.rect,24.0,&p);
                     // Keep the address pill flexible while reserving width for the trailing actions.
-                    let width = (ui.available_width()-96.0).max(100.0);
+                    let width = (ui.available_width()-134.0).max(100.0);
                     let focused = self.focus_address || ui.memory(|m| m.has_focus(egui::Id::new("address")));
                     let mut field = glass(&p,true,24,egui::Margin::symmetric(8,3));
                     if focused { field.stroke = Stroke::new(1.0_f32,p.accent.gamma_multiply(0.72)); }
@@ -350,6 +433,7 @@ impl Chrome {
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 2.0;
                             if icon(ui,&p,Glyph::Bookmark,"Toggle bookmark",!private,bookmarked,36.0) { commands.push(Command::Bookmark); }
+                            if icon(ui,&p,Glyph::Settings,"Settings · Ctrl+,",true,self.settings_open,36.0) { commands.push(Command::ToggleSettings); }
                             if icon(ui,&p,Glyph::Menu,"Menu",true,self.menu_open,36.0) { self.menu_open = !self.menu_open; }
                         });
                     });
@@ -366,7 +450,7 @@ impl Chrome {
                             if icon(ui,&p,Glyph::Home,"Home",true,false,30.0) { commands.push(Command::Home); self.menu_open=false; }
                             if ui.button("New window · Ctrl+N").clicked() { commands.push(Command::NewWindow); self.menu_open=false; }
                             if ui.button("New private window · Ctrl+Shift+N").clicked() { commands.push(Command::PrivateWindow); self.menu_open=false; }
-                            if ui.button("Settings · Ctrl+,").clicked() { commands.push(Command::Shelf(Shelf::Settings)); self.menu_open=false; }
+                            if ui.button("Settings · Ctrl+,").clicked() { commands.push(Command::ToggleSettings); self.menu_open=false; }
                             if ui.selectable_label(self.shelf == Some(Shelf::Bookmarks),"Bookmarks").clicked() { commands.push(Command::Shelf(Shelf::Bookmarks)); self.menu_open=false; }
                             if ui.selectable_label(self.shelf == Some(Shelf::History),"History").clicked() { commands.push(Command::Shelf(Shelf::History)); self.menu_open=false; }
                             if !private { ui.label(RichText::new(&updates.label).size(12.0).color(p.muted)); }
@@ -401,7 +485,7 @@ impl Chrome {
                         ("History", Command::Shelf(Shelf::History)),
                         ("Bookmarks", Command::Shelf(Shelf::Bookmarks)),
                         ("Private window", Command::PrivateWindow),
-                        ("Settings", Command::Shelf(Shelf::Settings)),
+                        ("Settings", Command::ToggleSettings),
                     ] {
                         if ui.add_sized([ui.available_width(),36.0],egui::Button::new(label)).clicked() { commands.push(command); }
                     }
@@ -414,15 +498,11 @@ impl Chrome {
                 .frame(glass(&p,false,18,egui::Margin::same(12)))
                 .show_inside(root, |ui| {
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new(match shelf { Shelf::History => "History", Shelf::Bookmarks => "Bookmarks", Shelf::Settings => "Settings" }).size(19.0).strong());
+                        ui.label(RichText::new(match shelf { Shelf::History => "History", Shelf::Bookmarks => "Bookmarks" }).size(19.0).strong());
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if icon(ui,&p,Glyph::Close,"Close sidebar",true,false,26.0) { commands.push(Command::Shelf(shelf)); }
                         });
                     });
-                    if shelf == Shelf::Settings {
-                        settings_panel(ui, profile.settings, private, &mut commands);
-                        return;
-                    }
                     if private {
                         ui.label("Ordinary history and bookmarks are not available in a private session.");
                         return;
@@ -439,7 +519,7 @@ impl Chrome {
                     }
                     ui.add(egui::TextEdit::singleline(&mut self.shelf_query).hint_text("Search saved sites"));
                     ui.add_space(6.0);
-                    let sites = match shelf { Shelf::History => &profile.history, Shelf::Bookmarks => &profile.bookmarks, Shelf::Settings => unreachable!() };
+                    let sites = match shelf { Shelf::History => &profile.history, Shelf::Bookmarks => &profile.bookmarks };
                     let query = self.shelf_query.trim().to_lowercase();
                     if sites.is_empty() { ui.label(RichText::new("Nothing saved yet.").color(p.muted)); }
                     egui::ScrollArea::vertical().show(ui, |ui| {
@@ -507,7 +587,7 @@ impl Chrome {
                             ui.horizontal_wrapped(|ui| {
                                 if ui.button("History").clicked() { commands.push(Command::Shelf(Shelf::History)); }
                                 if ui.button("Bookmarks").clicked() { commands.push(Command::Shelf(Shelf::Bookmarks)); }
-                                if ui.button("Settings").clicked() { commands.push(Command::Shelf(Shelf::Settings)); }
+                                if ui.button("Settings").clicked() { commands.push(Command::ToggleSettings); }
                                 if ui.button("Private window").clicked() { commands.push(Command::PrivateWindow); }
                             });
                         }
@@ -547,6 +627,14 @@ impl Chrome {
                     egui::FontId::proportional(16.0), Color32::DARK_GRAY);
             }
         }
+        if self.settings_open {
+            // Never dispatch actions from chrome beneath the modal, including
+            // on the first frame before egui has registered its modal layer.
+            commands.clear();
+            if settings_dialog(root.ctx(), &p, profile.settings, private, &mut commands) {
+                commands.push(Command::ToggleSettings);
+            }
+        }
         commands
     }
 }
@@ -554,6 +642,24 @@ impl Chrome {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn settings_overlay_preserves_shelf_and_viewport() {
+        let mut chrome = Chrome::default();
+        let viewport = egui::Rect::from_min_size(egui::pos2(0.0, 100.0), Vec2::new(700.0, 360.0));
+        chrome.viewport = Some(viewport);
+        chrome.shelf = Some(Shelf::History);
+        chrome.menu_open = true;
+        chrome.toggle_settings();
+        assert!(chrome.settings_open);
+        assert!(!chrome.menu_open);
+        assert!(!chrome.focus_address);
+        assert!(chrome.shelf == Some(Shelf::History));
+        assert_eq!(chrome.viewport, Some(viewport));
+        chrome.toggle_settings();
+        assert!(!chrome.settings_open);
+        assert_eq!(chrome.viewport, Some(viewport));
+    }
+
     #[test]
     fn native_backdrop_is_opaque_and_differs_by_theme() {
         let light = Palette::new(false);

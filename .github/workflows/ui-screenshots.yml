@@ -111,18 +111,51 @@ jobs:
             kill -0 "$pid" || { cat "out/ui-preview/$name.log"; return 1; }
             import -window "$wid" "out/ui-preview/$name.png"
             if [ "$name" = "02-dark" ]; then
-              xdotool key --clearmodifiers ctrl+comma
+              # Open from the real toolbar gear, not only the keyboard shortcut.
+              xdotool mousemove --window "$wid" 1362 86 click 1
+              xdotool mousemove 1439 899
               sleep 2
               import -window "$wid" "out/ui-preview/07-settings.png"
+              # The modal must visibly alter the center, not just the toolbar.
+              baseline="$(convert "out/ui-preview/$name.png" -crop 400x300+520+300 +repage -format '%#' info:)"
+              opened="$(convert out/ui-preview/07-settings.png -crop 400x300+520+300 +repage -format '%#' info:)"
+              [ "$baseline" != "$opened" ]
+              xdotool key --clearmodifiers Escape
+              sleep 2
+              import -window "$wid" "out/ui-preview/07-settings-closed.png"
               xdotool key --clearmodifiers ctrl+h
               sleep 2
               import -window "$wid" "out/ui-preview/08-history.png"
             fi
             if [ "$name" = "01-light" ]; then
+              xdotool key --clearmodifiers ctrl+comma
+              sleep 2
+              import -window "$wid" "out/ui-preview/07-settings-light.png"
+              xdotool key --clearmodifiers Escape
+              sleep 1
               xdotool windowsize "$wid" 700 460
               sleep 3
               kill -0 "$pid" || { cat "out/ui-preview/$name.log"; return 1; }
               import -window "$wid" "out/ui-preview/04-compact.png"
+              xdotool key --clearmodifiers ctrl+comma
+              sleep 2
+              import -window "$wid" "out/ui-preview/07-settings-compact.png"
+              xdotool key --clearmodifiers Escape
+            fi
+            if [ "$name" = "03-servo-page" ]; then
+              xdotool key --clearmodifiers ctrl+comma
+              sleep 2
+              import -window "$wid" "out/ui-preview/07-settings-servo.png"
+              # Browser shortcuts must not create new tabs while modal has focus.
+              xdotool key --clearmodifiers ctrl+t
+              sleep 1
+              xdotool getwindowname "$wid" | grep -q "Servo preview"
+              xdotool key --clearmodifiers Escape
+              sleep 2
+              import -window "$wid" "out/ui-preview/07-settings-servo-closed.png"
+              xdotool key --clearmodifiers ctrl+t
+              sleep 2
+              xdotool getwindowname "$wid" | grep -q "New tab"
             fi
             kill "$pid"
             wait "$pid" || true
