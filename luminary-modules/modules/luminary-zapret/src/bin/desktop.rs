@@ -88,8 +88,15 @@ impl App {
             "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
         ] {
             if let Ok(data) = std::fs::read(path) {
-                fonts.font_data.insert("luminary-ui".to_owned(), egui::FontData::from_owned(data).into());
-                fonts.families.entry(egui::FontFamily::Proportional).or_default().insert(0, "luminary-ui".to_owned());
+                fonts.font_data.insert(
+                    "luminary-ui".to_owned(),
+                    egui::FontData::from_owned(data).into(),
+                );
+                fonts
+                    .families
+                    .entry(egui::FontFamily::Proportional)
+                    .or_default()
+                    .insert(0, "luminary-ui".to_owned());
                 break;
             }
         }
@@ -98,7 +105,11 @@ impl App {
             .expect("bundled Luminary logo")
             .to_rgba8();
         let size = [decoded.width() as usize, decoded.height() as usize];
-        let logo = ctx.load_texture("luminary-star", egui::ColorImage::from_rgba_unmultiplied(size, decoded.as_raw()), egui::TextureOptions::LINEAR);
+        let logo = ctx.load_texture(
+            "luminary-star",
+            egui::ColorImage::from_rgba_unmultiplied(size, decoded.as_raw()),
+            egui::TextureOptions::LINEAR,
+        );
         ctx.set_visuals(egui::Visuals::dark());
         ctx.style_mut(|style| {
             style.spacing.item_spacing = Vec2::new(12.0, 10.0);
@@ -186,7 +197,11 @@ impl App {
 
     fn elapsed(&self) -> String {
         if let Some(duration) = self.started_at.map(|t| t.elapsed()).or(self.duration) {
-            format!("{:02}:{:02}", duration.as_secs() / 60, duration.as_secs() % 60)
+            format!(
+                "{:02}:{:02}",
+                duration.as_secs() / 60,
+                duration.as_secs() % 60
+            )
         } else {
             "—".to_owned()
         }
@@ -207,28 +222,67 @@ impl App {
             ui.horizontal(|ui| {
                 command |= design::power(ui, active, p, can_click).clicked();
                 ui.vertical(|ui| {
-                    ui.label(RichText::new(self.state.label()).size(24.0).strong().color(status_color));
+                    ui.label(
+                        RichText::new(self.state.label())
+                            .size(24.0)
+                            .strong()
+                            .color(status_color),
+                    );
                     label(ui, self.state.detail(), 14.0, p.muted);
                     ui.horizontal_wrapped(|ui| {
-                        let action = if running { "Остановить" } else { "Запустить проверку" };
-                        command |= ui.add_enabled(can_click, egui::Button::new(RichText::new(action).strong().color(p.gold))).clicked();
+                        let action = if running {
+                            "Остановить"
+                        } else {
+                            "Запустить проверку"
+                        };
+                        command |= ui
+                            .add_enabled(
+                                can_click,
+                                egui::Button::new(RichText::new(action).strong().color(p.gold)),
+                            )
+                            .clicked();
                         label(ui, format!("Время  {}", self.elapsed()), 13.0, p.muted);
                     });
                 });
             });
         });
         if command {
-            if running { self.stop(); } else { self.start(ui.ctx()); }
+            if running {
+                self.stop();
+            } else {
+                self.start(ui.ctx());
+            }
         }
     }
 
     fn metrics(&self, ui: &mut egui::Ui, p: Palette) {
-        let responded = self.results.iter().filter(|r| r.via.status.is_some()).count();
+        let responded = self
+            .results
+            .iter()
+            .filter(|r| r.via.status.is_some())
+            .count();
         let fragments: u64 = self.results.iter().map(|r| r.fragmented).sum();
         let results = [
-            ("Проверено", format!("{}/{}", self.results.len(), SITES.len())),
-            ("HTTPS-ответы", if self.results.is_empty() { "—".to_owned() } else { responded.to_string() }),
-            ("TLS-записи", if self.results.is_empty() { "—".to_owned() } else { fragments.to_string() }),
+            (
+                "Проверено",
+                format!("{}/{}", self.results.len(), SITES.len()),
+            ),
+            (
+                "HTTPS-ответы",
+                if self.results.is_empty() {
+                    "—".to_owned()
+                } else {
+                    responded.to_string()
+                },
+            ),
+            (
+                "TLS-записи",
+                if self.results.is_empty() {
+                    "—".to_owned()
+                } else {
+                    fragments.to_string()
+                },
+            ),
         ];
         ui.columns(3, |cols| {
             for (column, (title, value)) in cols.iter_mut().zip(results) {
@@ -246,13 +300,31 @@ impl App {
             ui.set_min_width(ui.available_width());
             heading(ui, "Режим работы", p);
             ui.add_space(5.0);
-            egui::Frame::new().fill(if p.dark { Color32::from_rgb(62, 58, 60) } else { Color32::from_rgb(241, 231, 217) })
-                .stroke(egui::Stroke::new(1.0, p.gold)).corner_radius(12.0).inner_margin(egui::Margin::same(14)).show(ui, |ui| {
+            egui::Frame::new()
+                .fill(if p.dark {
+                    Color32::from_rgb(62, 58, 60)
+                } else {
+                    Color32::from_rgb(241, 231, 217)
+                })
+                .stroke(egui::Stroke::new(1.0, p.gold))
+                .corner_radius(12.0)
+                .inner_margin(egui::Margin::same(14))
+                .show(ui, |ui| {
                     label(ui, "◉   Экспериментальная TLS-стратегия", 16.0, p.text);
-                    label(ui, "Проверка стартовых TLS-записей · 3 тестовых сайта", 13.0, p.muted);
+                    label(
+                        ui,
+                        "Проверка стартовых TLS-записей · 3 тестовых сайта",
+                        13.0,
+                        p.muted,
+                    );
                 });
             ui.add_space(8.0);
-            label(ui, "Системный прокси не изменяется. Сертификаты HTTPS проверяются.", 14.0, p.muted);
+            label(
+                ui,
+                "Системный прокси не изменяется. Сертификаты HTTPS проверяются.",
+                14.0,
+                p.muted,
+            );
             label(ui, "Транспорт пока не подключён к браузеру.", 13.0, p.gold);
         });
     }
@@ -261,7 +333,12 @@ impl App {
         card(ui, p, |ui| {
             ui.set_min_width(ui.available_width());
             heading(ui, "Проверка сайтов", p);
-            label(ui, format!("{} из {} завершено", self.results.len(), SITES.len()), 13.0, p.muted);
+            label(
+                ui,
+                format!("{} из {} завершено", self.results.len(), SITES.len()),
+                13.0,
+                p.muted,
+            );
             for (i, (name, _)) in SITES.iter().enumerate() {
                 ui.add_space(7.0);
                 ui.separator();
@@ -270,9 +347,26 @@ impl App {
                     ui.vertical(|ui| {
                         ui.label(RichText::new(*name).size(17.0).strong().color(p.text));
                         if let Some(result) = self.results.iter().find(|r| r.index == i) {
-                            let tone = if result.via.status.is_some() { p.success } else { p.danger };
-                            label(ui, format!("{} · {} мс", result.via.label(), result.via.ms), 14.0, tone);
-                            label(ui, format!("TLS: {} обработано · {} без изменений", result.fragmented, result.unchanged), 12.0, p.muted);
+                            let tone = if result.via.status.is_some() {
+                                p.success
+                            } else {
+                                p.danger
+                            };
+                            label(
+                                ui,
+                                format!("{} · {} мс", result.via.label(), result.via.ms),
+                                14.0,
+                                tone,
+                            );
+                            label(
+                                ui,
+                                format!(
+                                    "TLS: {} обработано · {} без изменений",
+                                    result.fragmented, result.unchanged
+                                ),
+                                12.0,
+                                p.muted,
+                            );
                         } else {
                             label(ui, "Нет результата", 13.0, p.muted);
                         }
@@ -297,16 +391,26 @@ impl App {
                 label(ui, "● Напрямую", 12.0, p.blue);
                 label(ui, "● Через тест", 12.0, p.gold);
             });
-            let max = self.results.iter().flat_map(|x| [x.direct.ms, x.via.ms]).max().unwrap_or(1).max(1);
+            let max = self
+                .results
+                .iter()
+                .flat_map(|x| [x.direct.ms, x.via.ms])
+                .max()
+                .unwrap_or(1)
+                .max(1);
             for result in &self.results {
                 ui.add_space(5.0);
                 label(ui, SITES[result.index].0, 14.0, p.text);
                 for (value, color) in [(result.direct.ms, p.blue), (result.via.ms, p.gold)] {
                     ui.horizontal(|ui| {
                         let width = (ui.available_width() - 65.0).max(24.0);
-                        let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 10.0), egui::Sense::hover());
+                        let (rect, _) =
+                            ui.allocate_exact_size(Vec2::new(width, 10.0), egui::Sense::hover());
                         ui.painter().rect_filled(rect, 5.0, p.background);
-                        let fill = egui::Rect::from_min_size(rect.min, Vec2::new((width * value as f32 / max as f32).max(1.0), 10.0));
+                        let fill = egui::Rect::from_min_size(
+                            rect.min,
+                            Vec2::new((width * value as f32 / max as f32).max(1.0), 10.0),
+                        );
                         ui.painter().rect_filled(fill, 5.0, color);
                         label(ui, format!("{value}"), 12.0, p.muted);
                     });
@@ -331,14 +435,22 @@ impl App {
         let width = ui.available_width();
         if width >= 930.0 {
             ui.horizontal_top(|ui| {
-                ui.allocate_ui_with_layout(Vec2::new(width - 332.0, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
-                    ui.set_width(width - 332.0);
-                    self.center_column(ui, p);
-                });
-                ui.allocate_ui_with_layout(Vec2::new(320.0, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
-                    ui.set_width(320.0);
-                    self.right_column(ui, p);
-                });
+                ui.allocate_ui_with_layout(
+                    Vec2::new(width - 332.0, 0.0),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        ui.set_width(width - 332.0);
+                        self.center_column(ui, p);
+                    },
+                );
+                ui.allocate_ui_with_layout(
+                    Vec2::new(320.0, 0.0),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        ui.set_width(320.0);
+                        self.right_column(ui, p);
+                    },
+                );
             });
         } else {
             self.center_column(ui, p);
@@ -349,21 +461,37 @@ impl App {
 
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        if std::mem::take(&mut self.autorun) { self.start(ctx); }
+        if std::mem::take(&mut self.autorun) {
+            self.start(ctx);
+        }
         self.poll(ctx);
         let p = Palette::new(self.dark);
         let compact = ctx.screen_rect().width() < 850.0;
-        egui::TopBottomPanel::top("title").exact_height(60.0).frame(egui::Frame::new().fill(p.surface).inner_margin(egui::Margin::symmetric(20, 10))).show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                ui.image((self.logo.id(), Vec2::splat(35.0)));
-                ui.label(RichText::new("Luminary Zapret").size(22.0).color(p.text));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    label(ui, "Экспериментальная версия", 13.0, p.muted);
+        egui::TopBottomPanel::top("title")
+            .exact_height(60.0)
+            .frame(
+                egui::Frame::new()
+                    .fill(p.surface)
+                    .inner_margin(egui::Margin::symmetric(20, 10)),
+            )
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.image((self.logo.id(), Vec2::splat(35.0)));
+                    ui.label(RichText::new("Luminary Zapret").size(22.0).color(p.text));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        label(ui, "Экспериментальная версия", 13.0, p.muted);
+                    });
                 });
             });
-        });
-        egui::SidePanel::left("nav").exact_width(if compact { 69.0 } else { 216.0 }).resizable(false)
-            .frame(egui::Frame::new().fill(p.background).inner_margin(egui::Margin::same(12))).show(ctx, |ui| {
+        egui::SidePanel::left("nav")
+            .exact_width(if compact { 69.0 } else { 216.0 })
+            .resizable(false)
+            .frame(
+                egui::Frame::new()
+                    .fill(p.background)
+                    .inner_margin(egui::Margin::same(12)),
+            )
+            .show(ctx, |ui| {
                 ui.add_space(8.0);
                 for (page, title, glyph) in NAV {
                     if design::nav(ui, title, glyph, self.page == page, p, compact).clicked() {
@@ -371,7 +499,9 @@ impl eframe::App for App {
                     }
                 }
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-                    if !compact { label(ui, "Luminary · v0.1.0", 12.0, p.muted); }
+                    if !compact {
+                        label(ui, "Luminary · v0.1.0", 12.0, p.muted);
+                    }
                 });
             });
         egui::CentralPanel::default().frame(egui::Frame::new().fill(p.background).inner_margin(egui::Margin::same(16))).show(ctx, |ui| {
@@ -411,8 +541,14 @@ impl eframe::App for App {
 fn main() -> eframe::Result<()> {
     let autorun = std::env::args().any(|arg| arg == "--autorun-check");
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_inner_size([1280.0, 800.0]).with_min_inner_size([760.0, 560.0]),
+        viewport: egui::ViewportBuilder::default()
+            .with_inner_size([1280.0, 800.0])
+            .with_min_inner_size([760.0, 560.0]),
         ..Default::default()
     };
-    eframe::run_native("Luminary Zapret", options, Box::new(move |cc| Ok(Box::new(App::new(cc, autorun)))))
+    eframe::run_native(
+        "Luminary Zapret",
+        options,
+        Box::new(move |cc| Ok(Box::new(App::new(cc, autorun)))),
+    )
 }

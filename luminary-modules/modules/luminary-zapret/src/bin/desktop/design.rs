@@ -1,4 +1,7 @@
-use eframe::egui::{self, Align2, Color32, CornerRadius, FontId, Mesh, Pos2, Rect, Response, Sense, Shape, Stroke, Ui, Vec2};
+use eframe::egui::{
+    self, Align2, Color32, CornerRadius, FontId, Mesh, Pos2, Rect, Response, Sense, Shape, Stroke,
+    Ui, Vec2,
+};
 
 #[derive(Clone, Copy)]
 pub struct Palette {
@@ -65,34 +68,77 @@ pub fn heading(ui: &mut Ui, text: &str, p: Palette) {
     ui.label(egui::RichText::new(text).size(20.0).strong().color(p.text));
 }
 
-pub fn nav(ui: &mut Ui, title: &str, glyph: &str, selected: bool, p: Palette, compact: bool) -> Response {
-    let text = if compact { glyph.to_owned() } else { format!("{glyph}     {title}") };
-    let fill = if selected { if p.dark { Color32::from_rgb(77, 72, 76) } else { Color32::from_rgb(234, 224, 211) } } else { Color32::TRANSPARENT };
+pub fn nav(
+    ui: &mut Ui,
+    title: &str,
+    glyph: &str,
+    selected: bool,
+    p: Palette,
+    compact: bool,
+) -> Response {
+    let text = if compact {
+        glyph.to_owned()
+    } else {
+        format!("{glyph}     {title}")
+    };
+    let fill = if selected {
+        if p.dark {
+            Color32::from_rgb(77, 72, 76)
+        } else {
+            Color32::from_rgb(234, 224, 211)
+        }
+    } else {
+        Color32::TRANSPARENT
+    };
     ui.add_sized(
         [ui.available_width(), 48.0],
         egui::Button::new(egui::RichText::new(text).size(16.0).color(p.text))
             .fill(fill)
-            .stroke(if selected { Stroke::new(1.0, p.gold) } else { Stroke::NONE })
+            .stroke(if selected {
+                Stroke::new(1.0, p.gold)
+            } else {
+                Stroke::NONE
+            })
             .corner_radius(12.0),
-    ).on_hover_text(title)
+    )
+    .on_hover_text(title)
 }
 
 pub fn power(ui: &mut Ui, active: bool, p: Palette, enabled: bool) -> Response {
-    let (rect, response) = ui.allocate_exact_size(Vec2::splat(88.0), if enabled { Sense::click() } else { Sense::hover() });
+    let (rect, response) = ui.allocate_exact_size(
+        Vec2::splat(88.0),
+        if enabled {
+            Sense::click()
+        } else {
+            Sense::hover()
+        },
+    );
     let center = rect.center();
     let painter = ui.painter();
     let tone = if active { p.success } else { p.gold };
     for radius in (36..=44).rev() {
-        painter.circle_filled(center, radius as f32, tone.gamma_multiply(if response.hovered() { 0.13 } else { 0.08 }));
+        painter.circle_filled(
+            center,
+            radius as f32,
+            tone.gamma_multiply(if response.hovered() { 0.13 } else { 0.08 }),
+        );
     }
     painter.circle_filled(center, 35.0, p.surface);
     painter.circle_stroke(center, 35.0, Stroke::new(2.0, tone));
-    let points: Vec<Pos2> = (0..=32).map(|i| {
-        let angle = -0.75 * std::f32::consts::PI + i as f32 / 32.0 * 1.5 * std::f32::consts::PI;
-        center + Vec2::new(angle.sin() * 18.0, angle.cos() * 18.0)
-    }).collect();
+    let points: Vec<Pos2> = (0..=32)
+        .map(|i| {
+            let angle = -0.75 * std::f32::consts::PI + i as f32 / 32.0 * 1.5 * std::f32::consts::PI;
+            center + Vec2::new(angle.sin() * 18.0, angle.cos() * 18.0)
+        })
+        .collect();
     painter.add(Shape::line(points, Stroke::new(3.0, p.text)));
-    painter.line_segment([center + Vec2::new(0.0, -23.0), center + Vec2::new(0.0, -4.0)], Stroke::new(3.0, p.text));
+    painter.line_segment(
+        [
+            center + Vec2::new(0.0, -23.0),
+            center + Vec2::new(0.0, -4.0),
+        ],
+        Stroke::new(3.0, p.text),
+    );
     response
 }
 
@@ -100,7 +146,12 @@ pub fn hero(ui: &mut Ui, p: Palette, logo: &egui::TextureHandle) {
     let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 126.0), Sense::hover());
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 18.0, p.surface);
-    painter.rect_stroke(rect, 18.0, Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
+    painter.rect_stroke(
+        rect,
+        18.0,
+        Stroke::new(1.0, p.border),
+        egui::StrokeKind::Inside,
+    );
     // Decorative colored light ribbons are painted inside the hero only,
     // never sampling the desktop or web content.
     let start = rect.right() - rect.width() * 0.43;
@@ -124,9 +175,26 @@ pub fn hero(ui: &mut Ui, p: Palette, logo: &egui::TextureHandle) {
         painter.add(Shape::mesh(mesh));
     }
     let icon = Rect::from_min_size(rect.left_top() + Vec2::new(17.0, 29.0), Vec2::splat(64.0));
-    painter.image(logo.id(), icon, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
+    painter.image(
+        logo.id(),
+        icon,
+        Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+        Color32::WHITE,
+    );
     let x = icon.right() + 14.0;
     let size = if rect.width() < 430.0 { 24.0 } else { 32.0 };
-    painter.text(Pos2::new(x, rect.top() + 32.0), Align2::LEFT_TOP, "Luminary Zapret", FontId::proportional(size), p.text);
-    painter.text(Pos2::new(x, rect.top() + 77.0), Align2::LEFT_TOP, "Диагностика сетевых ограничений", FontId::proportional(14.0), p.muted);
+    painter.text(
+        Pos2::new(x, rect.top() + 32.0),
+        Align2::LEFT_TOP,
+        "Luminary Zapret",
+        FontId::proportional(size),
+        p.text,
+    );
+    painter.text(
+        Pos2::new(x, rect.top() + 77.0),
+        Align2::LEFT_TOP,
+        "Диагностика сетевых ограничений",
+        FontId::proportional(14.0),
+        p.muted,
+    );
 }

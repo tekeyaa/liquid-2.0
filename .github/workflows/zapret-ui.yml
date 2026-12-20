@@ -41,28 +41,31 @@ jobs:
           path: luminary-modules/target/release/luminary-zapret-desktop.exe
           if-no-files-found: error
       - name: Capture actual desktop windows
+        timeout-minutes: 3
         if: runner.os == 'Linux'
         env:
           LIBGL_ALWAYS_SOFTWARE: "1"
           WINIT_UNIX_BACKEND: x11
         run: |
           mkdir -p screenshots
-          xvfb-run -a -s "-screen 0 1440x900x24" bash -eu -c '
-            target/release/luminary-zapret-desktop > screenshots/idle.log 2>&1 &
-            pid=$!
-            trap "kill $pid 2>/dev/null || true" EXIT
-            window=$(xdotool search --sync --onlyvisible --name "Luminary Zapret" | head -1)
-            sleep 2
-            import -window "$window" screenshots/zapret-idle.png
-            kill "$pid" || true
-            wait "$pid" || true
-            target/release/luminary-zapret-desktop --autorun-check > screenshots/results.log 2>&1 &
-            pid=$!
-            window=$(xdotool search --sync --onlyvisible --name "Luminary Zapret" | head -1)
-            sleep 12
-            import -window "$window" screenshots/zapret-results.png
-            kill "$pid" || true
-            wait "$pid" || true
+          xvfb-run -a -s "-screen 0 1280x800x24" bash -eu -c '
+            capture() {
+              target/release/luminary-zapret-desktop "$@" > "screenshots/$name.log" 2>&1 &
+              pid=$!
+              sleep 12
+              if ! kill -0 "$pid" 2>/dev/null; then
+                cat "screenshots/$name.log"
+                exit 1
+              fi
+              xwininfo -root -tree
+              import -window root "screenshots/$name.png"
+              kill "$pid" || true
+              wait "$pid" || true
+            }
+            name=zapret-idle
+            capture
+            name=zapret-results
+            capture --autorun-check
           '
           identify screenshots/zapret-idle.png screenshots/zapret-results.png
           convert screenshots/zapret-results.png -quality 83 screenshots/zapret-preview.jpg
