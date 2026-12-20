@@ -31,7 +31,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb xauth xdotool imagemagick fonts-dejavu-core libgl1-mesa-dev libegl-dev libxkbcommon-dev libx11-dev libxi-dev libxcursor-dev libxrandr-dev
+          sudo apt-get install -y xvfb xauth xdotool imagemagick fonts-dejavu-core libgl1-mesa-dev libegl-dev libxkbcommon-dev libxkbcommon-x11-dev libx11-dev libxi-dev libxcursor-dev libxrandr-dev
       - name: Build native desktop
         run: cargo +stable build --release -p luminary-zapret --features ui --bin luminary-zapret-desktop
       - uses: actions/upload-artifact@v4

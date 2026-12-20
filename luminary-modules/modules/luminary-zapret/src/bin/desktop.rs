@@ -306,7 +306,7 @@ impl App {
                 } else {
                     Color32::from_rgb(241, 231, 217)
                 })
-                .stroke(egui::Stroke::new(1.0, p.gold))
+                .stroke(egui::Stroke::new(1.0_f32, p.gold))
                 .corner_radius(12.0)
                 .inner_margin(egui::Margin::same(14))
                 .show(ui, |ui| {

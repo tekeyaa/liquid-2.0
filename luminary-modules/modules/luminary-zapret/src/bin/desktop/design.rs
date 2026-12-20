@@ -53,7 +53,7 @@ impl Palette {
 pub fn card<R>(ui: &mut Ui, p: Palette, add: impl FnOnce(&mut Ui) -> R) -> R {
     egui::Frame::new()
         .fill(p.surface)
-        .stroke(Stroke::new(1.0, p.border))
+        .stroke(Stroke::new(1.0_f32, p.border))
         .corner_radius(CornerRadius::same(18))
         .inner_margin(egui::Margin::same(16))
         .show(ui, add)
@@ -95,7 +95,7 @@ pub fn nav(
         egui::Button::new(egui::RichText::new(text).size(16.0).color(p.text))
             .fill(fill)
             .stroke(if selected {
-                Stroke::new(1.0, p.gold)
+                Stroke::new(1.0_f32, p.gold)
             } else {
                 Stroke::NONE
             })
@@ -124,20 +124,20 @@ pub fn power(ui: &mut Ui, active: bool, p: Palette, enabled: bool) -> Response {
         );
     }
     painter.circle_filled(center, 35.0, p.surface);
-    painter.circle_stroke(center, 35.0, Stroke::new(2.0, tone));
+    painter.circle_stroke(center, 35.0, Stroke::new(2.0_f32, tone));
     let points: Vec<Pos2> = (0..=32)
         .map(|i| {
             let angle = -0.75 * std::f32::consts::PI + i as f32 / 32.0 * 1.5 * std::f32::consts::PI;
             center + Vec2::new(angle.sin() * 18.0, angle.cos() * 18.0)
         })
         .collect();
-    painter.add(Shape::line(points, Stroke::new(3.0, p.text)));
+    painter.add(Shape::line(points, Stroke::new(3.0_f32, p.text)));
     painter.line_segment(
         [
             center + Vec2::new(0.0, -23.0),
             center + Vec2::new(0.0, -4.0),
         ],
-        Stroke::new(3.0, p.text),
+        Stroke::new(3.0_f32, p.text),
     );
     response
 }
@@ -149,7 +149,7 @@ pub fn hero(ui: &mut Ui, p: Palette, logo: &egui::TextureHandle) {
     painter.rect_stroke(
         rect,
         18.0,
-        Stroke::new(1.0, p.border),
+        Stroke::new(1.0_f32, p.border),
         egui::StrokeKind::Inside,
     );
     // Decorative colored light ribbons are painted inside the hero only,
