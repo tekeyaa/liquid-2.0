@@ -44,9 +44,10 @@ jobs:
         uses: KyleMayes/install-llvm-action@v2
         with:
           version: "20.1"
-      - uses: actions/setup-python@v5
+      - name: Set up Python and uv using the pinned Servo action
+        uses: ./servo-upstream/.github/actions/setup-python
         with:
-          python-version: '3.12'
+          python-version-file-path: servo-upstream/.python-version
       - uses: actions/setup-java@v4
         with:
           java-version: '17'
@@ -64,6 +65,7 @@ jobs:
       - name: Prepare official Servo toolchain
         working-directory: servo-upstream
         run: |
+          uv --version
           sudo apt update
           ./mach bootstrap --yes --skip-lints --skip-nextest
           rustup target add ${{ matrix.target }}
