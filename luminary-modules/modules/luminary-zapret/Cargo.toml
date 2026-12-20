@@ -9,7 +9,7 @@ luminary-module-api.workspace = true
 
 [features]
 default = []
-probe = ["dep:tokio", "dep:reqwest", "dep:getrandom", "dep:base64"]
+probe = ["dep:tokio", "dep:reqwest", "dep:getrandom", "dep:base64", "dep:rustls"]
 ui = ["probe", "dep:eframe", "dep:image"]
 
 [dependencies.tokio]
@@ -28,6 +28,11 @@ version = "0.12"
 optional = true
 default-features = false
 features = ["rustls-tls-webpki-roots"]
+
+[dependencies.rustls]
+version = "0.23"
+optional = true
+default-features = false
 
 [dependencies.getrandom]
 version = "0.2"

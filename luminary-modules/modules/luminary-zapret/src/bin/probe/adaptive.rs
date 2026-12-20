@@ -5,11 +5,18 @@ pub async fn run() -> Result<(), ()> {
     println!("Candidate evaluation: two independent HTTPS probes for each route.");
     luminary_zapret::adaptive::run(|name, observations, decision| {
         println!("\n{name}");
-        for (index, observation) in observations.iter().enumerate() {
+        for (index, sample) in observations.iter().enumerate() {
+            let observation = sample.observation;
             let trial = index / 3 + 1;
-            let status = observation
-                .status
-                .map_or_else(|| "connection error".to_owned(), |v| format!("HTTP {v}"));
+            let status = observation.status.map_or_else(
+                || {
+                    sample
+                        .failure
+                        .map_or("connection error", |f| f.label())
+                        .to_owned()
+                },
+                |v| format!("HTTP {v}"),
+            );
             println!(
                 "  #{trial} {}: {status}, {} ms, transform={}",
                 observation.route.label(),

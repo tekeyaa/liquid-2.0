@@ -55,6 +55,15 @@ pub fn select(observations: &[Observation]) -> Decision {
     if reliable(Route::Direct).is_some() {
         return Decision::KeepDirect;
     }
+    // A single transient direct failure is not evidence that a proxy is necessary.
+    // Require all direct samples to fail before proposing an alternative.
+    let baseline: Vec<_> = observations
+        .iter()
+        .filter(|o| o.route == Route::Direct)
+        .collect();
+    if baseline.len() < 2 || baseline.iter().any(|o| o.is_candidate_success()) {
+        return Decision::Inconclusive;
+    }
     [Route::Early, Route::Midpoint]
         .into_iter()
         .filter_map(|route| reliable(route).map(|latency| (route, latency)))
@@ -98,6 +107,23 @@ mod tests {
             select(&[direct, direct, a, a, b, b]),
             Decision::Candidate(Route::Midpoint)
         );
+    }
+
+    #[test]
+    fn intermittent_direct_connection_does_not_propose_proxy() {
+        let direct_ok = observation(Route::Direct, Some(200), 210, false);
+        let direct_failed = observation(Route::Direct, None, 10000, false);
+        let proxy = observation(Route::Early, Some(200), 219, true);
+        assert_eq!(
+            select(&[direct_failed, direct_ok, proxy, proxy]),
+            Decision::Inconclusive
+        );
+    }
+
+    #[test]
+    fn needs_direct_baseline_before_proposing_proxy() {
+        let proxy = observation(Route::Early, Some(200), 219, true);
+        assert_eq!(select(&[proxy, proxy]), Decision::Inconclusive);
     }
 
     #[test]

@@ -1,6 +1,6 @@
 use eframe::egui::{self, Color32, RichText};
-use luminary_zapret::adaptive;
-use luminary_zapret::policy::{Decision, Observation, Route};
+use luminary_zapret::adaptive::{self, Failure, Sample};
+use luminary_zapret::policy::{Decision, Route};
 use std::sync::mpsc::{self, Receiver};
 use tokio::sync::oneshot;
 
@@ -10,7 +10,7 @@ const MUTED: Color32 = Color32::from_rgb(150, 155, 162);
 
 struct Report {
     name: &'static str,
-    observations: Vec<Observation>,
+    observations: Vec<Sample>,
     decision: Decision,
 }
 
@@ -141,7 +141,7 @@ impl eframe::App for ProbeApp {
                     }
                     ui.vertical(|ui| {
                         ui.label(RichText::new("LUMINARY").size(23.0).strong().color(GOLD));
-                        ui.label(RichText::new("ZAPRET · Android").size(15.0).color(MUTED));
+                        ui.label(RichText::new("ZAPRET · Android 0.1.1").size(15.0).color(MUTED));
                     });
                 });
                 ui.separator();
@@ -175,13 +175,28 @@ impl eframe::App for ProbeApp {
                             ui.label(RichText::new(*name).size(18.0).strong());
                             if let Some(report) = self.reports.iter().find(|r| r.name == *name) {
                                 for route in [Route::Direct, Route::Early, Route::Midpoint] {
-                                    ui.label(RichText::new(route.label()).color(MUTED));
-                                    for obs in report.observations.iter().filter(|o| o.route == route) {
+                                    ui.label(RichText::new(match route {
+                                        Route::Direct => "Прямое соединение",
+                                        Route::Early => "TLS early",
+                                        Route::Midpoint => "TLS midpoint",
+                                    }).color(MUTED));
+                                    for sample in report.observations.iter().filter(|s| s.observation.route == route) {
+                                        let obs = sample.observation;
                                         let status = obs.status.map_or_else(
-                                            || "Нет ответа".to_owned(), |code| format!("HTTP {code}"),
+                                            || match sample.failure {
+                                                Some(Failure::Timeout) => "Тайм-аут",
+                                                Some(Failure::Reset) => "Сброс соединения",
+                                                Some(Failure::Refused) => "Соединение отклонено",
+                                                Some(Failure::Closed) => "Соединение закрыто",
+                                                Some(Failure::Tls) => "Ошибка TLS",
+                                                Some(Failure::Connect) => "Ошибка подключения",
+                                                Some(Failure::Request) => "Ошибка запроса",
+                                                None => "Нет ответа",
+                                            }.to_owned(),
+                                            |code| format!("HTTP {code}"),
                                         );
                                         let applied = if route != Route::Direct {
-                                            if obs.applied { " · применён" } else { " · не применён" }
+                                            if obs.applied { " · TLS изменён" } else { " · TLS без изменений" }
                                         } else { "" };
                                         ui.label(RichText::new(format!(
                                             "{status} · {} мс{applied}", obs.elapsed_ms
@@ -191,7 +206,16 @@ impl eframe::App for ProbeApp {
                                 let result = match report.decision {
                                     Decision::KeepDirect => "Прямое соединение работает".to_owned(),
                                     Decision::Candidate(route) => format!("Кандидат: {}", route.label()),
-                                    Decision::Inconclusive => "Нет надёжного кандидата".to_owned(),
+                                    Decision::Inconclusive => {
+                                        if report.observations.iter().any(|s| {
+                                            s.observation.route == Route::Direct
+                                                && s.observation.is_candidate_success()
+                                        }) {
+                                            "Прямое соединение нестабильно".to_owned()
+                                        } else {
+                                            "Нет надёжного кандидата".to_owned()
+                                        }
+                                    },
                                 };
                                 ui.label(RichText::new(result).color(GOLD).strong());
                             } else {
