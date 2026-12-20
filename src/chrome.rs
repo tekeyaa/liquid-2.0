@@ -35,7 +35,8 @@ impl Default for Chrome {
 
 struct Palette {
     ink: Color32, muted: Color32, accent: Color32, glass: Color32, active: Color32,
-    edge: Color32, hover: Color32, gradient: [Color32; 4],
+    edge: Color32, highlight: Color32, hover: Color32, shadow: Color32,
+    gradient: [Color32; 4],
 }
 impl Palette {
     fn new(dark: bool) -> Self {
@@ -43,23 +44,27 @@ impl Palette {
             Self {
                 ink: Color32::from_rgb(233, 239, 251), muted: Color32::from_rgb(159, 174, 197),
                 accent: Color32::from_rgb(132, 186, 255),
-                glass: Color32::from_rgba_unmultiplied(35,47,69,178),
-                active: Color32::from_rgba_unmultiplied(110,139,185,71),
-                edge: Color32::from_rgba_unmultiplied(197,218,250,42),
+                glass: Color32::from_rgba_unmultiplied(31,43,65,161),
+                active: Color32::from_rgba_unmultiplied(94,120,164,92),
+                edge: Color32::from_rgba_unmultiplied(211,228,255,58),
+                highlight: Color32::from_rgba_unmultiplied(235,247,255,106),
+                shadow: Color32::from_black_alpha(77),
                 hover: Color32::from_rgba_unmultiplied(175,200,245,30),
-                gradient: [Color32::from_rgb(17,26,43), Color32::from_rgb(35,47,77),
-                    Color32::from_rgb(26,35,57), Color32::from_rgb(18,30,49)],
+                gradient: [Color32::from_rgb(13,20,36), Color32::from_rgb(38,59,103),
+                    Color32::from_rgb(27,71,81), Color32::from_rgb(61,44,89)],
             }
         } else {
             Self {
                 ink: Color32::from_rgb(27,39,62), muted: Color32::from_rgb(87,105,135),
                 accent: Color32::from_rgb(42,101,194),
-                glass: Color32::from_rgba_unmultiplied(255,255,255,150),
-                active: Color32::from_rgba_unmultiplied(255,255,255,220),
-                edge: Color32::from_rgba_unmultiplied(255,255,255,210),
+                glass: Color32::from_rgba_unmultiplied(255,255,255,139),
+                active: Color32::from_rgba_unmultiplied(255,255,255,195),
+                edge: Color32::from_rgba_unmultiplied(255,255,255,221),
+                highlight: Color32::WHITE,
+                shadow: Color32::from_rgba_unmultiplied(58,85,133,36),
                 hover: Color32::from_rgba_unmultiplied(255,255,255,105),
-                gradient: [Color32::from_rgb(228,237,251), Color32::from_rgb(218,228,251),
-                    Color32::from_rgb(242,235,250), Color32::from_rgb(237,245,250)],
+                gradient: [Color32::from_rgb(242,246,253), Color32::from_rgb(181,207,250),
+                    Color32::from_rgb(199,235,230), Color32::from_rgb(226,199,244)],
             }
         }
     }
@@ -79,7 +84,7 @@ fn apply_theme(ctx: &egui::Context, dark: bool) {
     visuals.selection.stroke.color = p.accent;
     for widget in [&mut visuals.widgets.inactive, &mut visuals.widgets.hovered, &mut visuals.widgets.active] {
         widget.corner_radius = CornerRadius::same(14);
-        widget.bg_stroke = Stroke::new(1.0, p.edge);
+        widget.bg_stroke = Stroke::new(1.0_f32, p.edge);
         widget.fg_stroke.color = p.ink;
     }
     visuals.widgets.inactive.bg_fill = p.glass;
@@ -88,22 +93,71 @@ fn apply_theme(ctx: &egui::Context, dark: bool) {
     ctx.set_visuals(visuals);
 }
 
+// Gaussian color fields form a soft, non-photographic native backdrop.
+// The glass surfaces transmit this backdrop; they do not capture web pixels.
+fn backdrop_color(p: &Palette, x: f32, y: f32) -> Color32 {
+    let gaussian = |cx: f32, cy: f32, sx: f32, sy: f32| {
+        let dx = (x-cx)/sx;
+        let dy = (y-cy)/sy;
+        (-0.5*(dx*dx+dy*dy)).exp()
+    };
+    let weights = [0.76, 0.94*gaussian(0.13,0.12,0.36,0.32),
+        0.88*gaussian(0.91,0.34,0.34,0.4), 0.84*gaussian(0.58,0.94,0.42,0.34)];
+    let sum: f32 = weights.iter().sum();
+    let channel = |get: fn(Color32)->u8| -> u8 {
+        (p.gradient.iter().zip(weights).map(|(&c,w)| get(c) as f32*w).sum::<f32>()/sum)
+            .round().clamp(0.0,255.0) as u8
+    };
+    Color32::from_rgb(channel(|c| c.r()),channel(|c| c.g()),channel(|c| c.b()))
+}
+
 fn background(ui: &egui::Ui, p: &Palette) {
     let r = ui.max_rect();
+    if !r.is_positive() { return; }
+    const COLS: u32 = 32;
+    const ROWS: u32 = 22;
     let mut mesh = egui::epaint::Mesh::default();
-    for (point, color) in [r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom()]
-        .into_iter().zip(p.gradient) {
-        mesh.colored_vertex(point, color);
+    for row in 0..=ROWS {
+        let y = row as f32 / ROWS as f32;
+        for col in 0..=COLS {
+            let x = col as f32 / COLS as f32;
+            mesh.colored_vertex(Pos2::new(r.left()+x*r.width(),r.top()+y*r.height()),backdrop_color(p,x,y));
+        }
     }
-    mesh.add_triangle(0, 1, 2);
-    mesh.add_triangle(0, 2, 3);
+    for row in 0..ROWS {
+        for col in 0..COLS {
+            let a = row*(COLS+1)+col;
+            mesh.add_triangle(a,a+1,a+COLS+2);
+            mesh.add_triangle(a,a+COLS+2,a+COLS+1);
+        }
+    }
     ui.painter().add(egui::Shape::mesh(mesh));
 }
 
 fn glass(p: &Palette, selected: bool, radius: u8, margin: egui::Margin) -> egui::Frame {
     egui::Frame::default().fill(if selected { p.active } else { p.glass })
-        .stroke(Stroke::new(1.0, p.edge)).corner_radius(CornerRadius::same(radius))
+        .stroke(Stroke::new(1.0_f32, p.edge)).corner_radius(CornerRadius::same(radius))
+        .shadow(egui::epaint::Shadow { offset: [0,4], blur: 16, spread: 0, color: p.shadow })
         .inner_margin(margin)
+}
+
+// A narrow, fading specular highlight across the upper glass surface.
+fn specular(ui: &egui::Ui, rect: egui::Rect, radius: f32, p: &Palette) {
+    let left = rect.left()+radius;
+    let right = rect.right()-radius;
+    if right <= left { return; }
+    let y = rect.top()+1.0;
+    let mut mesh = egui::epaint::Mesh::default();
+    for (x, alpha) in [(left,0.0),(left+(right-left)*0.22,0.9),
+        (left+(right-left)*0.65,0.48),(right,0.0)] {
+        mesh.colored_vertex(Pos2::new(x,y),p.highlight.gamma_multiply(alpha));
+        mesh.colored_vertex(Pos2::new(x,y+1.6),Color32::TRANSPARENT);
+    }
+    for i in [0,2,4] {
+        mesh.add_triangle(i,i+1,i+2);
+        mesh.add_triangle(i+1,i+3,i+2);
+    }
+    ui.painter().add(egui::Shape::mesh(mesh));
 }
 
 // Original line icons, rendered by egui (no icon fonts or web chrome).
@@ -113,12 +167,14 @@ fn icon(ui: &mut egui::Ui, p: &Palette, glyph: Glyph, tooltip: &str, enabled: bo
     let (r, response) = ui.allocate_exact_size(Vec2::splat(size), if enabled { egui::Sense::click() } else { egui::Sense::hover() });
     let response = response.on_hover_text(tooltip);
     let painter = ui.painter();
-    if selected || (response.hovered() && enabled) {
-        painter.rect_filled(r, CornerRadius::same((size / 2.0) as u8), if selected { p.active } else { p.hover });
+    let amount = ui.ctx().animate_bool_with_time(response.id, selected || (response.hovered() && enabled), 0.16);
+    if amount > 0.001 {
+        let fill = if selected { p.active } else { p.hover };
+        painter.rect_filled(r.shrink(1.0), CornerRadius::same((size / 2.0) as u8), fill.gamma_multiply(amount));
     }
     let c = r.center();
     let color = if !enabled { p.muted.gamma_multiply(0.55) } else if selected { p.accent } else { p.ink };
-    let s = Stroke::new(1.7, color);
+    let s = Stroke::new(1.7_f32, color);
     let pt = |x: f32, y: f32| Pos2::new(c.x + x, c.y + y);
     let line = |a: (f32,f32), b: (f32,f32)| { painter.line_segment([pt(a.0,a.1), pt(b.0,b.1)], s); };
     match glyph {
@@ -174,9 +230,10 @@ impl Chrome {
 
         egui::Panel::top("liquid_chrome")
             .resizable(false)
-            .frame(egui::Frame::default().fill(Color32::TRANSPARENT).inner_margin(egui::Margin::symmetric(10,6)))
+            .show_separator_line(false)
+            .frame(egui::Frame::default().fill(Color32::TRANSPARENT).inner_margin(egui::Margin::symmetric(14,8)))
             .show_inside(root, |ui| {
-                ui.spacing_mut().item_spacing = Vec2::new(5.0, 5.0);
+                ui.spacing_mut().item_spacing = Vec2::new(8.0, 6.0);
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("liquid").color(p.ink).size(19.0).strong());
                     ui.add_space(6.0);
@@ -185,9 +242,10 @@ impl Chrome {
                         ui.horizontal(|ui| {
                             for (i, tab) in tabs.iter().enumerate() {
                                 let active = i == selected;
-                                let fill = if active { p.active } else { Color32::TRANSPARENT };
-                                egui::Frame::default().fill(fill).corner_radius(CornerRadius::same(16))
-                                    .stroke(if active { Stroke::new(1.0,p.edge) } else { Stroke::NONE })
+                                let active_amount = ui.ctx().animate_bool_with_time(ui.id().with(("tab-active",i)),active,0.18);
+                                let fill = p.active.gamma_multiply(active_amount);
+                                egui::Frame::default().fill(fill).corner_radius(CornerRadius::same(18))
+                                    .stroke(Stroke::new(1.0_f32,p.edge.gamma_multiply(active_amount)))
                                     .inner_margin(egui::Margin::symmetric(5,1)).show(ui, |ui| {
                                         ui.horizontal(|ui| {
                                             let label = RichText::new(tab_caption(tab)).size(13.0).color(if active { p.ink } else { p.muted });
@@ -200,35 +258,55 @@ impl Chrome {
                         });
                     });
                 });
-                ui.add_space(3.0);
-                glass(&p,false,23,egui::Margin::symmetric(7,4)).show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        if icon(ui,&p,Glyph::Back,"Back · Alt+Left",current.view.can_go_back(),false,32.0) { commands.push(Command::Back); }
-                        if icon(ui,&p,Glyph::Forward,"Forward · Alt+Right",current.view.can_go_forward(),false,32.0) { commands.push(Command::Forward); }
-                        if icon(ui,&p,Glyph::Reload,"Reload · Ctrl+R",true,false,32.0) { commands.push(Command::Reload); }
-                        ui.add_space(3.0);
-                        let width = (ui.available_width() - 112.0).max(70.0);
-                        let editor = ui.add_sized([width,36.0], egui::TextEdit::singleline(&mut self.address)
-                            .id(egui::Id::new("address")).hint_text("Search or enter an address")
-                            .font(egui::TextStyle::Body).margin(egui::Margin::symmetric(13,7))
-                            .background_color(p.active));
-                        if self.focus_address { editor.request_focus(); self.focus_address = false; }
-                        if editor.changed() { self.edited = true; }
-                        if editor.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)) {
-                            commands.push(Command::Go(self.address.clone())); self.edited = false;
-                        }
-                        if icon(ui,&p,Glyph::Go,"Open address",true,false,32.0) {
-                            commands.push(Command::Go(self.address.clone())); editor.surrender_focus();
-                        }
-                        if icon(ui,&p,Glyph::Bookmark,"Toggle bookmark",true,bookmarked,32.0) { commands.push(Command::Bookmark); }
-                        if icon(ui,&p,Glyph::Menu,"Menu",true,self.menu_open,32.0) { self.menu_open = !self.menu_open; }
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    let nav = glass(&p,false,24,egui::Margin::symmetric(5,3)).show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 2.0;
+                            if icon(ui,&p,Glyph::Back,"Back · Alt+Left",current.view.can_go_back(),false,36.0) { commands.push(Command::Back); }
+                            if icon(ui,&p,Glyph::Forward,"Forward · Alt+Right",current.view.can_go_forward(),false,36.0) { commands.push(Command::Forward); }
+                            if icon(ui,&p,Glyph::Reload,"Reload · Ctrl+R",true,false,36.0) { commands.push(Command::Reload); }
+                        });
                     });
-                    if loading && current.url.as_str() != HOME {
-                        let top = ui.cursor().min;
-                        ui.painter().line_segment([top,Pos2::new(top.x + ui.available_width()*0.22,top.y)],Stroke::new(2.0,p.accent));
-                        ui.add_space(2.0);
-                    }
+                    specular(ui,nav.response.rect,24.0,&p);
+                    // Keep the address pill flexible while reserving width for the trailing actions.
+                    let width = (ui.available_width()-96.0).max(100.0);
+                    let focused = self.focus_address || ui.memory(|m| m.has_focus(egui::Id::new("address")));
+                    let mut field = glass(&p,true,24,egui::Margin::symmetric(8,3));
+                    if focused { field.stroke = Stroke::new(1.0_f32,p.accent.gamma_multiply(0.72)); }
+                    let address = field.show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 3.0;
+                            icon(ui,&p,Glyph::Search,"Address and search",false,false,30.0);
+                            let editor = ui.add_sized([(width-90.0).max(55.0),36.0], egui::TextEdit::singleline(&mut self.address)
+                                .id(egui::Id::new("address")).hint_text("Search or enter an address")
+                                .font(egui::FontId::proportional(14.0))
+                                .frame(egui::Frame::default().inner_margin(egui::Margin::symmetric(3,8))));
+                            if self.focus_address { editor.request_focus(); self.focus_address = false; }
+                            if editor.changed() { self.edited = true; }
+                            if editor.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)) {
+                                commands.push(Command::Go(self.address.clone())); self.edited = false;
+                            }
+                            if icon(ui,&p,Glyph::Go,"Open address",true,false,36.0) {
+                                commands.push(Command::Go(self.address.clone())); editor.surrender_focus();
+                            }
+                        });
+                    });
+                    specular(ui,address.response.rect,24.0,&p);
+                    let actions = glass(&p,false,24,egui::Margin::symmetric(5,3)).show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 2.0;
+                            if icon(ui,&p,Glyph::Bookmark,"Toggle bookmark",true,bookmarked,36.0) { commands.push(Command::Bookmark); }
+                            if icon(ui,&p,Glyph::Menu,"Menu",true,self.menu_open,36.0) { self.menu_open = !self.menu_open; }
+                        });
+                    });
+                    specular(ui,actions.response.rect,24.0,&p);
                 });
+                if loading && current.url.as_str() != HOME {
+                    let top = ui.cursor().min;
+                    ui.painter().line_segment([top,Pos2::new(top.x + ui.available_width()*0.22,top.y)],Stroke::new(2.0_f32,p.accent));
+                    ui.add_space(2.0);
+                }
                 if self.menu_open {
                     glass(&p,false,16,egui::Margin::symmetric(9,5)).show(ui, |ui| {
                         ui.horizontal_wrapped(|ui| {
@@ -298,20 +376,35 @@ impl Chrome {
         if current.url.as_str() == HOME {
             egui::CentralPanel::default().frame(egui::Frame::default().fill(Color32::TRANSPARENT))
                 .show_inside(root, |ui| {
-                    ui.add_space((ui.available_height() * 0.28).max(20.0));
+                    ui.add_space((ui.available_height() * 0.265).max(22.0));
                     ui.vertical_centered(|ui| {
-                        ui.label(RichText::new("liquid").size(76.0).color(p.ink).strong());
-                        ui.add_space(18.0);
-                        let width = (ui.available_width() * 0.64).clamp(100.0, 600.0);
-                        let search = ui.add_sized([width,50.0], egui::TextEdit::singleline(&mut self.home_query)
-                            .hint_text("Search the web").margin(egui::Margin::symmetric(16,12))
-                            .background_color(p.active).font(egui::TextStyle::Heading));
-                        if search.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                            commands.push(Command::Go(std::mem::take(&mut self.home_query)));
-                        }
-                        if icon(ui,&p,Glyph::Search,"Search",true,false,38.0) {
-                            commands.push(Command::Go(std::mem::take(&mut self.home_query)));
-                        }
+                        ui.label(RichText::new("liquid").size(82.0).color(p.ink).strong());
+                        ui.add_space(24.0);
+                    });
+                    let width = (ui.available_width() * 0.58).clamp(250.0, 590.0);
+                    let inset = ((ui.available_width()-width)/2.0).max(0.0);
+                    ui.horizontal(|ui| {
+                        ui.add_space(inset);
+                        let focus_id = egui::Id::new("home-search");
+                        let mut field = glass(&p,true,30,egui::Margin::symmetric(9,5));
+                        if ui.memory(|m| m.has_focus(focus_id)) { field.stroke = Stroke::new(1.0_f32,p.accent.gamma_multiply(0.72)); }
+                        let search = field.show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 4.0;
+                                icon(ui,&p,Glyph::Search,"Search the web",false,false,38.0);
+                                let editor = ui.add_sized([(width-110.0).max(120.0),44.0],
+                                    egui::TextEdit::singleline(&mut self.home_query).id(focus_id)
+                                        .hint_text("Search the web or enter a URL")
+                                        .font(egui::FontId::proportional(16.0))
+                                        .frame(egui::Frame::default().inner_margin(egui::Margin::symmetric(3,10))));
+                                let submitted = editor.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                                let clicked = icon(ui,&p,Glyph::Go,"Search",true,false,44.0);
+                                if (submitted || clicked) && !self.home_query.trim().is_empty() {
+                                    commands.push(Command::Go(std::mem::take(&mut self.home_query)));
+                                }
+                            });
+                        });
+                        specular(ui,search.response.rect,30.0,&p);
                     });
                 });
         } else if current.crash.is_some() {
@@ -349,5 +442,23 @@ impl Chrome {
             }
         }
         commands
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn native_backdrop_is_opaque_and_differs_by_theme() {
+        let light = Palette::new(false);
+        let dark = Palette::new(true);
+        for (x,y) in [(0.0,0.0),(0.5,0.5),(1.0,1.0)] {
+            let a = backdrop_color(&light,x,y);
+            let b = backdrop_color(&dark,x,y);
+            assert_eq!(a.a(),255);
+            assert_eq!(b.a(),255);
+            assert!(a.r() > b.r() && a.g() > b.g() && a.b() > b.b());
+        }
+        assert_ne!(backdrop_color(&light,0.0,0.0),backdrop_color(&light,1.0,1.0));
     }
 }

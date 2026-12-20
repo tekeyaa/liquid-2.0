@@ -70,7 +70,7 @@ jobs:
           capture() {
             local name="$1" dark="$2"
             shift 2
-            LIQUID_DARK="$dark" ./target/debug/liquid "$@" > "out/ui-preview/$name.log" 2>&1 &
+            LIQUID_DARK="$dark" ./target/debug/liquid > "out/ui-preview/$name.log" 2>&1 &
             local pid=$!
             local wid=""
             for i in $(seq 1 90); do
@@ -86,9 +86,35 @@ jobs:
             xdotool windowmove "$wid" 0 0
             xdotool windowfocus "$wid"
             xdotool mousemove 1279 799
-            sleep 12
+            sleep 3
+            if [ "$#" -gt 0 ]; then
+              xdotool key --clearmodifiers ctrl+l
+              sleep 1
+              xdotool key --clearmodifiers ctrl+a
+              xdotool type --clearmodifiers --delay 25 "$1"
+              xdotool key --clearmodifiers Return
+              local loaded=0
+              for i in $(seq 1 60); do
+                kill -0 "$pid" || { cat "out/ui-preview/$name.log"; return 1; }
+                if xdotool getwindowname "$wid" | grep -q "Servo preview"; then loaded=1; break; fi
+                sleep 1
+              done
+              if [ "$loaded" -ne 1 ]; then
+                echo "Address-bar navigation did not reach Servo preview"
+                cat "out/ui-preview/$name.log"
+                kill "$pid" || true
+                return 1
+              fi
+            fi
+            sleep 4
             kill -0 "$pid" || { cat "out/ui-preview/$name.log"; return 1; }
             import -window "$wid" "out/ui-preview/$name.png"
+            if [ "$name" = "01-light" ]; then
+              xdotool windowsize "$wid" 700 460
+              sleep 3
+              kill -0 "$pid" || { cat "out/ui-preview/$name.log"; return 1; }
+              import -window "$wid" "out/ui-preview/04-compact.png"
+            fi
             kill "$pid"
             wait "$pid" || true
           }
