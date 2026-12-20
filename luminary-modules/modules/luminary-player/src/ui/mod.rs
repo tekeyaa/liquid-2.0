@@ -1,4 +1,6 @@
+mod components;
 mod host;
+mod material;
 mod theme;
 mod upscale_control;
 
@@ -41,6 +43,9 @@ struct Player {
     volume_draft: Option<f64>,
     fullscreen: bool,
     queue_open: bool,
+    details_open: bool,
+    settings_open: bool,
+    material: material::Settings,
     notice: Option<String>,
     managed_pending: bool,
     host_exit: Option<Receiver<()>>,
@@ -59,7 +64,7 @@ impl Player {
             Some(rx)
         } else { None };
         Self { port: None, host: None, host_error: None, queue: Queue::default(), state: PlayerState::default(),
-            logo, picker: None, seek_draft: None, volume_draft: None, fullscreen: false, queue_open: false, notice: None, managed_pending: managed, host_exit, upscale: Default::default() }
+            logo, picker: None, seek_draft: None, volume_draft: None, fullscreen: false, queue_open: false, details_open: false, settings_open: false, material: Default::default(), notice: None, managed_pending: managed, host_exit, upscale: Default::default() }
     }
     fn initialize(&mut self, frame: &eframe::Frame) {
         if self.host.is_some() || self.host_error.is_some() { return; }
@@ -212,12 +217,30 @@ impl Player {
     }
     fn queue_panel(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            ui.heading("Очередь");
+            ui.selectable_value(&mut self.details_open, false, "Плейлист");
+            ui.selectable_value(&mut self.details_open, true, "Сведения");
+        });
+        ui.separator();
+        if self.details_open {
+            if let Some(path) = self.queue.active().and_then(|i| self.queue.items().get(i)) {
+                ui.label(RichText::new(name(path)).size(18.).strong());
+                ui.label(RichText::new("Расширение файла").small().color(theme::MUTED));
+                ui.label(file_format(path));
+                ui.label(RichText::new("Длительность").small().color(theme::MUTED));
+                ui.label(self.state.duration.map(time).unwrap_or_else(|| "—".into()));
+                ui.label(RichText::new("Позиция").small().color(theme::MUTED));
+                ui.label(time(self.state.position));
+            } else {
+                ui.label(RichText::new("Нет выбранного файла").color(theme::MUTED));
+            }
+            return;
+        }
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(format!("Файлов: {}", self.queue.items().len())).color(theme::MUTED));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if ui.add_enabled(self.picker.is_none(), egui::Button::new("+").min_size(Vec2::splat(32.))).on_hover_text("Добавить файлы").clicked() { self.pick(); }
             });
         });
-        ui.label(RichText::new(format!("Файлов: {}", self.queue.items().len())).color(theme::MUTED));
         ui.separator();
         if self.queue.items().is_empty() {
             ui.label(RichText::new("Добавьте видео или музыку.").color(theme::MUTED));
@@ -228,8 +251,9 @@ impl Player {
         egui::ScrollArea::vertical().show(ui, |ui| {
             for (i, path) in self.queue.items().iter().enumerate() {
                 let selected = self.queue.active() == Some(i);
-                let label = if selected { format!("▶  {}", name(path)) } else { name(path) };
-                let response = ui.add_sized([ui.available_width(), 48.], egui::Button::new(label).selected(selected).wrap());
+                let label = format!("{}  {}\n{}", if selected { "▶" } else { "·" }, name(path), file_format(path));
+                let text = RichText::new(label).size(14.).color(if selected { theme::GOLD } else { theme::TEXT });
+                let response = ui.add_sized([ui.available_width(), 60.], egui::Button::new(text).corner_radius(12).selected(selected).wrap());
                 if response.clicked() { action = Some(QueueAction::Select(i)); }
                 response.context_menu(|ui| {
                     if ui.button("Воспроизвести").clicked() { action = Some(QueueAction::Select(i)); ui.close_menu(); }
@@ -251,13 +275,13 @@ impl Player {
     }
     fn video_surface(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, rect: egui::Rect) {
                 ui.painter().rect_filled(rect, if self.fullscreen { 0. } else { 12. }, Color32::BLACK);
-                let show_video = self.state.active();
+                let show_video = self.state.active() && rect.width() >= 16. && rect.height() >= 16.;
                 let scale = ctx.pixels_per_point();
                 let minimized = ctx.input(|i| i.viewport().minimized.unwrap_or(false));
                 if let Some(host) = self.host.as_mut() { host.place(rect, scale, show_video && !minimized); }
                 if self.state.active() {
                     let viewport = Size { width: (rect.width() * scale).max(0.) as u32, height: (rect.height() * scale).max(0.) as u32 };
-                    if let Some(action) = self.upscale.tick(viewport, !minimized, matches!(self.state.phase, Phase::Playing)) {
+                    if let Some(action) = self.upscale.tick(viewport, show_video && !minimized, matches!(self.state.phase, Phase::Playing)) {
                         if self.port.as_mut().map_or(true, |port| port.send(self.state.session, action.clone()).is_err()) {
                             self.upscale.command_failed(&action);
                         }
@@ -271,7 +295,13 @@ impl Player {
                         Phase::Ended => "Воспроизведение завершено",
                         _ => "Ctrl+O — открыть видео или музыку",
                     };
-                    ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, message,
+                    if let Some(logo) = &self.logo {
+                        let logo_rect = egui::Rect::from_center_size(rect.center() - egui::vec2(0., 40.), Vec2::splat(48.));
+                        if rect.height() >= 130. {
+                            ui.painter().image(logo.id(), logo_rect, egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.)), Color32::from_white_alpha(175));
+                        }
+                    }
+                    ui.painter().with_clip_rect(rect).text(rect.center() + egui::vec2(0., if rect.height() >= 130. { 6. } else { 0. }), egui::Align2::CENTER_CENTER, message,
                         egui::FontId::proportional(16.), theme::MUTED);
                 }
     }
@@ -296,8 +326,15 @@ impl Player {
             if self.state.buffering { ui.spinner(); ui.label("Буферизация"); }
         });
         ui.horizontal_wrapped(|ui| {
-            let icon = if self.state.muted { "Mute" } else { "Vol" };
-            if ui.button(icon).on_hover_text("Без звука (M)").clicked() { self.mute(); }
+            if components::transport(ui, "◀◀", "Предыдущий файл", self.queue.adjacent(false).is_some(), false, false).clicked() { self.move_play(false); }
+            let playing = matches!(self.state.phase, Phase::Playing);
+            if components::transport(ui, if playing { "Ⅱ" } else { "▶" },
+                if playing { "Пауза (Space)" } else { "Воспроизвести (Space)" },
+                !matches!(self.state.phase, Phase::Loading), true, false).clicked() { self.toggle(); }
+            if components::transport(ui, "▶▶", "Следующий файл", self.queue.adjacent(true).is_some(), false, false).clicked() { self.move_play(true); }
+            if components::transport(ui, "■", "Остановить / отменить", !matches!(self.state.phase, Phase::Idle), false, false).clicked() { self.stop(); }
+            ui.separator();
+            if components::transport(ui, if self.state.muted { "×" } else { "♪" }, "Без звука (M)", true, false, self.state.muted).clicked() { self.mute(); }
             let mut vol = self.volume_draft.unwrap_or(self.state.volume);
             let response = ui.scope(|ui| {
                 ui.spacing_mut().slider_width = 88.;
@@ -308,17 +345,12 @@ impl Player {
                 if self.state.active() { self.send(Action::Volume(vol)); } else { self.state.volume = vol; }
                 self.volume_draft = None;
             }
-            if ui.add_enabled(self.queue.adjacent(false).is_some(), egui::Button::new("◀◀")).on_hover_text("Предыдущий файл").clicked() { self.move_play(false); }
-            let label = if matches!(self.state.phase, Phase::Playing) { "Ⅱ" } else { "▶" };
-            if ui.add_enabled(!matches!(self.state.phase, Phase::Loading),
-                egui::Button::new(RichText::new(label).size(24.).color(theme::GOLD)).min_size(Vec2::splat(52.))).on_hover_text("Воспроизвести / пауза").clicked() { self.toggle(); }
-            if ui.add_enabled(self.queue.adjacent(true).is_some(), egui::Button::new("▶▶")).on_hover_text("Следующий файл").clicked() { self.move_play(true); }
-            if ui.add_enabled(!matches!(self.state.phase, Phase::Idle), egui::Button::new("■")).on_hover_text("Остановить / отменить").clicked() { self.stop(); }
-            if ui.add(egui::Button::new("Повтор").selected(self.state.repeat)).clicked() {
+            ui.label(RichText::new(format!("{:.0}%", vol)).small().color(theme::MUTED));
+            if components::transport(ui, "↻", "Повтор", true, false, self.state.repeat).clicked() {
                 self.state.repeat = !self.state.repeat;
                 if self.state.active() { self.send(Action::Repeat(self.state.repeat)); }
             }
-            if ui.button(if self.fullscreen { "Выйти из полного экрана" } else { "Полный экран" }).on_hover_text("F / Esc").clicked() { self.fullscreen(ctx, !self.fullscreen); }
+            if components::transport(ui, "⛶", "Полный экран (F / Esc)", self.state.active(), false, false).clicked() { self.fullscreen(ctx, !self.fullscreen); }
         });
     }
 }
@@ -337,6 +369,7 @@ impl eframe::App for Player {
             || matches!(self.state.phase, Phase::Idle | Phase::Ended | Phase::Error(_))) {
             self.fullscreen(ctx, false);
         }
+        theme::motion(ctx, self.material.reduced_motion);
         let width = ctx.screen_rect().width();
         if !self.fullscreen {
             egui::TopBottomPanel::top("title").exact_height(44.).show(ctx, |ui| {
@@ -344,24 +377,45 @@ impl eframe::App for Player {
                     if let Some(logo) = &self.logo { ui.image((logo.id(), Vec2::splat(28.))); }
                     ui.label(RichText::new("Luminary Player").size(21.));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if width < 1100. && ui.button("Очередь").clicked() { self.queue_open = !self.queue_open; }
+                        if width < 1100. && ui.add(egui::Button::new("Плейлист").selected(self.queue_open)).clicked() { self.queue_open = !self.queue_open; }
+                        if ui.add(egui::Button::new("Вид").selected(self.settings_open)).clicked() { self.settings_open = !self.settings_open; }
                         if ui.add_enabled(self.picker.is_none(), egui::Button::new("Открыть файл")).clicked() { self.pick(); }
                     });
                 });
             });
-            if width >= 800. {
-                egui::SidePanel::left("navigation").exact_width(200.).resizable(false).show(ctx, |ui| {
-                    theme::panel().show(ui, |ui| {
-                        ui.label(RichText::new("Сейчас играет").size(17.).color(theme::GOLD));
+            if self.settings_open {
+                egui::TopBottomPanel::top("appearance").show(ctx, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.checkbox(&mut self.material.opaque, "Непрозрачный материал");
+                        ui.checkbox(&mut self.material.reduced_motion, "Меньше анимаций");
+                        if ui.button("Готово").clicked() { self.settings_open = false; }
+                    });
+                });
+            }
+            let material = self.material;
+            if width >= 800. && !(width < 1100. && self.queue_open) {
+                egui::SidePanel::left("navigation").exact_width(216.).resizable(false).show(ctx, |ui| {
+                    material::panel(ui, material, |ui| {
+                        ui.label(RichText::new("Сейчас играет").size(18.).strong().color(theme::GOLD));
                         ui.separator();
                         if ui.add_enabled(self.picker.is_none(), egui::Button::new("Добавить файлы").min_size(Vec2::new(150., 36.))).clicked() { self.pick(); }
-                        ui.label(RichText::new("Локальная медиатека").color(theme::MUTED));
+                        ui.add_space(12.);
+                        if let Some(path) = self.queue.active().and_then(|i| self.queue.items().get(i)) {
+                            ui.label(RichText::new(file_format(path)).small().color(theme::MUTED));
+                            ui.label(RichText::new(name(path)).strong());
+                        } else {
+                            ui.label(RichText::new("Нет выбранного файла").color(theme::MUTED));
+                        }
+                        ui.add_space(12.);
+                        if ui.add(egui::Button::new("Оформление").selected(self.settings_open)).clicked() {
+                            self.settings_open = !self.settings_open;
+                        }
                     });
                 });
             }
             if width >= 1100. || self.queue_open {
-                egui::SidePanel::right("queue").exact_width(if width >= 1100. { 300. } else { 235. }).resizable(false).show(ctx, |ui| {
-                    theme::panel().show(ui, |ui| self.queue_panel(ui));
+                egui::SidePanel::right("queue").exact_width(if width >= 1100. { 320. } else { 216. }).resizable(false).show(ctx, |ui| {
+                    material::panel(ui, material, |ui| self.queue_panel(ui));
                 });
             }
         }
@@ -373,19 +427,28 @@ impl eframe::App for Player {
                     self.video_surface(ui, ctx, rect);
                 });
         } else {
+        let material = self.material;
         egui::CentralPanel::default().show(ctx, |ui| {
-            theme::panel().show(ui, |ui| {
+            material::panel(ui, material, |ui| {
                 let title = self.queue.active().and_then(|i| self.queue.items().get(i)).map(|p| name(p)).unwrap_or_else(|| "Выберите медиафайл".into());
-                ui.label(RichText::new(title).size(20.));
-                let video_height = (ui.available_height() - if width < 950. { 224. } else { 184. }).max(80.);
-                let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), video_height), egui::Sense::hover());
-                self.video_surface(ui, ctx, rect);
-                self.controls(ui, ctx);
-                ui.horizontal_wrapped(|ui| self.upscale.ui(ui));
-                if let Phase::Error(e) = &self.state.phase { ui.colored_label(theme::DANGER, e); }
-                if let Some(e) = self.host_error.as_ref().or(self.notice.as_ref()).or(self.state.warning.as_ref()) {
-                    ui.colored_label(theme::DANGER, e);
-                }
+                ui.add(egui::Label::new(RichText::new(title.as_str()).size(20.).strong()).truncate()).on_hover_text(title);
+                // Measure the real footer instead of reserving a fixed height:
+                // wrapping at small widths, AI telemetry and errors can change it.
+                ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
+                    ui.vertical(|ui| {
+                        self.controls(ui, ctx);
+                        ui.horizontal_wrapped(|ui| self.upscale.ui(ui));
+                        if let Phase::Error(e) = &self.state.phase { ui.colored_label(theme::DANGER, e); }
+                        if let Some(e) = self.host_error.as_ref().or(self.notice.as_ref()).or(self.state.warning.as_ref()) {
+                            ui.colored_label(theme::DANGER, e);
+                        }
+                    });
+                    let (rect, _) = ui.allocate_exact_size(
+                        Vec2::new(ui.available_width().max(1.), ui.available_height().max(1.)),
+                        egui::Sense::hover(),
+                    );
+                    self.video_surface(ui, ctx, rect);
+                });
             });
         });
         }
@@ -404,6 +467,10 @@ impl Drop for Player {
 
 fn name(path: &Path) -> String {
     path.file_name().unwrap_or(path.as_os_str()).to_string_lossy().into_owned()
+}
+fn file_format(path: &Path) -> String {
+    path.extension().and_then(|ext| ext.to_str()).filter(|ext| !ext.is_empty())
+        .map(|ext| ext.to_uppercase()).unwrap_or_else(|| "Медиафайл".into())
 }
 fn time(seconds: f64) -> String {
     let secs = seconds.max(0.) as u64;
