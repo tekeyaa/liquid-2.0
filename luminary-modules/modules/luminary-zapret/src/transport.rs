@@ -81,13 +81,7 @@ impl ProbeTunnel {
         );
         let (stop, stop_rx) = oneshot::channel();
         let counters = Arc::new(SharedCounters::default());
-        let worker = tokio::spawn(run(
-            listener,
-            stop_rx,
-            auth,
-            Arc::clone(&counters),
-            profile,
-        ));
+        let worker = tokio::spawn(run(listener, stop_rx, auth, Arc::clone(&counters), profile));
         Ok(Self {
             address,
             password,
@@ -421,8 +415,8 @@ mod tests {
             &counters,
             TlsProfile::Early,
         )
-            .await
-            .unwrap();
+        .await
+        .unwrap();
         let mut forwarded = vec![0; original.len() + 5];
         upstream_reader.read_exact(&mut forwarded).await.unwrap();
         let expected = fragment_initial_client_hello(&original, 8);

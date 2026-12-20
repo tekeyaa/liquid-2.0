@@ -88,10 +88,9 @@ pub async fn run() -> Result<(), ()> {
         }
         match select(&observations) {
             Decision::KeepDirect => println!("  Decision: retain direct route"),
-            Decision::Candidate(route) => println!(
-                "  Candidate: {} (not automatically enabled)",
-                route.label()
-            ),
+            Decision::Candidate(route) => {
+                println!("  Candidate: {} (not automatically enabled)", route.label())
+            }
             Decision::Inconclusive => println!("  Decision: no reliable candidate"),
         }
     }
