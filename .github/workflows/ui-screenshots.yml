@@ -1,0 +1,92 @@
+name: Capture liquid UI
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "src/**"
+      - "Cargo.toml"
+      - "rust-toolchain.toml"
+      - ".github/workflows/ui-screenshots.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  screenshots:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_BUILD_JOBS: "2"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Servo and display dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential clang libclang-dev llvm-dev cmake pkg-config python3 m4 gperf libssl-dev libgl1-mesa-dev libegl-dev libgles2-mesa-dev libfreetype6-dev libfontconfig1-dev libharfbuzz-dev libx11-dev libxi-dev libxmu-dev libxrandr-dev libxcursor-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libwayland-dev libdbus-1-dev libudev-dev libunwind-dev liblzma-dev xvfb xauth xdotool imagemagick libgl1-mesa-dri
+      - name: Build native browser
+        run: cargo build --bin liquid
+      - name: Capture actual application windows
+        shell: bash
+        run: |
+          mkdir -p out/ui-preview out/fixture
+          cat > out/fixture/index.html <<'HTML'
+          <!doctype html>
+          <html lang="en"><meta charset="utf-8"><title>Servo preview</title>
+          <style>
+            body{font-family:system-ui,sans-serif;background:#f8fafc;color:#202b40;margin:0}
+            main{max-width:760px;margin:12vh auto;padding:32px}
+            h1{font-size:52px;font-weight:600;letter-spacing:-2px;margin:0}
+            p{font-size:20px;line-height:1.6;color:#54647a}
+            a{color:#275cb2}
+          </style>
+          <main><h1>Rendered by Servo.</h1><p>This local demo page is displayed by the browser engine. The UI above is rendered natively in Rust.</p><a href="/?next">Follow a link</a></main>
+          </html>
+          HTML
+          python3 -m http.server 8765 --bind 127.0.0.1 --directory out/fixture > out/http.log 2>&1 &
+          trap 'kill $! 2>/dev/null || true' EXIT
+          xvfb-run -a -s "-screen 0 1280x800x24 +extension GLX" bash -e <<'BASH'
+          export LIBGL_ALWAYS_SOFTWARE=1
+          export XDG_RUNTIME_DIR="$(mktemp -d)"
+          export XDG_DATA_HOME="$(mktemp -d)"
+          chmod 700 "$XDG_RUNTIME_DIR"
+          capture() {
+            local name="$1" dark="$2"
+            shift 2
+            LIQUID_DARK="$dark" ./target/debug/liquid "$@" > "out/ui-preview/$name.log" 2>&1 &
+            local pid=$!
+            local wid=""
+            for i in $(seq 1 90); do
+              if ! kill -0 "$pid" 2>/dev/null; then
+                cat "out/ui-preview/$name.log"; return 1
+              fi
+              wid="$(xdotool search --onlyvisible --pid "$pid" --name liquid 2>/dev/null | head -n 1 || true)"
+              if [ -n "$wid" ]; then break; fi
+              sleep 1
+            done
+            if [ -z "$wid" ]; then kill "$pid" || true; return 1; fi
+            xdotool windowsize "$wid" 1280 800
+            xdotool windowmove "$wid" 0 0
+            xdotool windowfocus "$wid"
+            xdotool mousemove 1279 799
+            sleep 12
+            kill -0 "$pid"
+            import -window "$wid" "out/ui-preview/$name.png"
+            kill "$pid"
+            wait "$pid" || true
+          }
+          capture 01-light 0
+          capture 02-dark 1
+          capture 03-servo-page 0 http://127.0.0.1:8765/
+          BASH
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: liquid-ui-screenshots
+          path: out/ui-preview/
+          if-no-files-found: warn
+          retention-days: 30
