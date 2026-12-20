@@ -36,6 +36,7 @@ pub struct Site {
 pub struct Profile {
     pub bookmarks: Vec<Site>,
     pub history: Vec<Site>,
+    pub settings: crate::features::settings::Settings,
 }
 
 impl Profile {
@@ -87,7 +88,7 @@ impl Profile {
     }
 
     pub fn visit(&mut self, url: &Url, title: &str) -> bool {
-        if !is_http(url) || url.as_str().len() > 8192 {
+        if !self.settings.record_history || !is_http(url) || url.as_str().len() > 8192 {
             return false;
         }
         let url = history_url(url);
@@ -98,6 +99,21 @@ impl Profile {
         self.history.insert(0, Site { title: title.chars().take(512).collect(), url });
         self.history.truncate(LIMIT);
         true
+    }
+
+    pub fn update_history_title(&mut self, url: &Url, title: &str) -> bool {
+        if !self.settings.record_history { return false; }
+        let title: String = title.chars().take(512).collect();
+        if let Some(site) = self.history.iter_mut().find(|site| site.url == history_url(url)) {
+            if site.title != title { site.title = title; return true; }
+        }
+        false
+    }
+
+    pub fn remove_history(&mut self, url: &str) -> bool {
+        let before = self.history.len();
+        self.history.retain(|site| site.url != url);
+        before != self.history.len()
     }
 
     pub fn is_bookmarked(&self, url: &Url) -> bool {
@@ -133,6 +149,18 @@ mod tests {
     fn history_omits_common_credentials() {
         let url = Url::parse("https://example.org/?q=rust&access_token=secret#token=other").unwrap();
         assert_eq!(history_url(&url),"https://example.org/?q=rust");
+    }
+    #[test]
+    fn history_opt_out_prevents_new_visits_and_title_updates() {
+        let mut profile = Profile::default();
+        let url = Url::parse("https://example.org/").unwrap();
+        assert!(profile.visit(&url, "Original"));
+        profile.settings.record_history = false;
+        assert!(!profile.visit(&url, "New"));
+        assert!(!profile.update_history_title(&url, "New"));
+        assert_eq!(profile.history[0].title, "Original");
+        assert!(profile.remove_history(url.as_str()));
+        assert!(profile.history.is_empty());
     }
     #[test]
     fn bookmark_toggle() {

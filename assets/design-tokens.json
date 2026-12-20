@@ -1,0 +1,73 @@
+{
+  "version": "1.0",
+  "units": "logical px; duration ms; opacity 0..1",
+  "dark": {
+    "background": "#202329",
+    "text": "#F5F5F4",
+    "muted": "#C4C7CC",
+    "surfaceTint": "#9CA3AF",
+    "accent": "#E9B77D",
+    "opaqueFallback": "#353941"
+  },
+  "light": {
+    "background": "#E7E5E1",
+    "text": "#202329",
+    "muted": "#535963",
+    "surfaceTint": "#FFFFFF",
+    "accent": "#87511D",
+    "opaqueFallback": "#F5F4F1"
+  },
+  "spacing": [
+    4,
+    8,
+    12,
+    16,
+    24,
+    32
+  ],
+  "radius": {
+    "control": 10,
+    "panel": 16,
+    "window": 22,
+    "pill": 999
+  },
+  "type": {
+    "family": "system-ui",
+    "body": 14,
+    "caption": 12,
+    "heading": 20,
+    "display": 36
+  },
+  "material": {
+    "base": {
+      "tintOpacity": 0.18,
+      "blur": 18
+    },
+    "panel": {
+      "tintOpacity": 0.28,
+      "blur": 24
+    },
+    "elevated": {
+      "tintOpacity": 0.65,
+      "blur": 32
+    },
+    "edgeWidth": 1,
+    "edgeOpacity": 0.45,
+    "refractionMax": 3,
+    "edgeBand": 12,
+    "dispersionMax": 0.6
+  },
+  "motion": {
+    "hover": 120,
+    "press": 90,
+    "popover": 180,
+    "panel": 240
+  },
+  "layout": {
+    "tabHeight": 40,
+    "toolbarHeight": 44,
+    "sidebarWidth": 192,
+    "rightPanelWidth": 300,
+    "gap": 12
+  }
+}

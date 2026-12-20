@@ -10,7 +10,7 @@ use winit::{dpi::{LogicalSize, PhysicalSize}, event_loop::ActiveEventLoop,
 pub enum Action { New, Detach(usize) }
 
 pub fn create_window(event_loop: &ActiveEventLoop) -> Result<Window, winit::error::OsError> {
-    event_loop.create_window(Window::default_attributes().with_title("liquid")
+    event_loop.create_window(Window::default_attributes().with_title("Luminary")
         .with_inner_size(LogicalSize::new(1200.0,780.0))
         .with_min_inner_size(LogicalSize::new(700.0,460.0)))
 }

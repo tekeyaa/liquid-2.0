@@ -9,6 +9,10 @@ pub fn is_http(url: &Url) -> bool {
 }
 
 pub fn resolve(input: &str) -> Result<Url, &'static str> {
+    resolve_with(input, crate::features::settings::SearchEngine::default())
+}
+
+pub fn resolve_with(input: &str, engine: crate::features::settings::SearchEngine) -> Result<Url, &'static str> {
     let input = input.trim();
     if input.len() > 8192 { return Err("Address is too long."); }
     if input.is_empty() {
@@ -39,7 +43,7 @@ pub fn resolve(input: &str) -> Result<Url, &'static str> {
         }
         return Err("Invalid host or embedded credentials.");
     }
-    let mut search = Url::parse("https://duckduckgo.com/").unwrap();
+    let mut search = Url::parse(engine.endpoint()).unwrap();
     search.query_pairs_mut().append_pair("q", input);
     Ok(search)
 }
@@ -57,6 +61,14 @@ mod tests {
         let url = resolve("Rust & Servo браузер").unwrap();
         assert_eq!(url.host_str(), Some("duckduckgo.com"));
         assert_eq!(url.query_pairs().next().unwrap().1, "Rust & Servo браузер");
+    }
+    #[test]
+    fn selected_search_engine_preserves_query() {
+        use crate::features::settings::SearchEngine;
+        let result = resolve_with("rust & servo", SearchEngine::Bing).unwrap();
+        assert_eq!(result.host_str(), Some("www.bing.com"));
+        assert_eq!(result.query_pairs().next().unwrap().1, "rust & servo");
+        assert_eq!(resolve_with("example.org", SearchEngine::Google).unwrap().host_str(), Some("example.org"));
     }
     #[test]
     fn rejects_non_web_navigation() {

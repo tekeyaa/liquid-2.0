@@ -9,6 +9,7 @@ mod update;
 mod windowing;
 mod instance;
 mod taskbar;
+mod features;
 
 use std::{cell::RefCell, error::Error, io, rc::Rc, time::{Duration, Instant}};
 use chrome::{Chrome, Command};
@@ -58,23 +59,31 @@ fn report_error(title: &str, message: &str) {
 
 fn run() -> Result<(), Box<dyn Error>> {
     let arg = std::env::args().nth(1);
-    let initial = arg.filter(|arg| arg != "--new-window").map(|arg| address::resolve(&arg))
+    let private = arg.as_deref() == Some(features::privacy::FLAG);
+    let initial = arg.filter(|arg| arg != "--new-window" && arg != features::privacy::FLAG).map(|arg| address::resolve(&arg))
         .transpose().map_err(io::Error::other)?
         .unwrap_or_else(|| Url::parse(address::HOME).unwrap());
-    let mut instance = match instance::Instance::start(&initial)? {
-        instance::Start::Primary(instance) => instance,
-        instance::Start::Forwarded => return Ok(()),
+    let mut instance = if private { None } else {
+        match instance::Instance::start(&initial)? {
+            instance::Start::Primary(instance) => Some(instance),
+            instance::Start::Forwarded => return Ok(()),
+        }
     };
     rustls::crypto::aws_lc_rs::default_provider().install_default()
         .map_err(|_| io::Error::other("Could not initialize TLS crypto provider"))?;
     taskbar::identify();
-    taskbar::register();
-    let (profile,load_issue) = Profile::load();
+    if !private { taskbar::register(); }
+    let (mut profile,load_issue) = if private { (Profile::default(), None) } else { Profile::load() };
+    if private { profile.settings.record_history = false; }
+    // Existing screenshot automation may explicitly request an initial theme.
+    if let Ok(value) = std::env::var("LIQUID_DARK") {
+        profile.settings.theme = if value == "1" { features::settings::Theme::Dark } else { features::settings::Theme::Light };
+    }
     let event_loop = EventLoop::<AppEvent>::with_user_event().build()?;
     let proxy = event_loop.create_proxy();
-    instance.watch(proxy.clone());
+    if let Some(instance) = &mut instance { instance.watch(proxy.clone()); }
     let mut app = App {
-        proxy, windows:Vec::new(),runtime:None,instance:Some(instance),initial,
+        proxy, windows:Vec::new(),runtime:None,instance,initial,private,
         startup_error:None, initial_profile:Some(profile),load_issue,
         restart:false,
     };
@@ -87,6 +96,7 @@ const MAX_WINDOWS: usize = 16;
 const MAX_TABS: usize = 64;
 
 struct Runtime {
+    private: bool,
     surfaces: windowing::Surfaces,
     servo: Servo,
     context: Rc<WindowRenderingContext>,
@@ -99,6 +109,7 @@ struct Runtime {
 }
 
 struct App {
+    private: bool,
     proxy: EventLoopProxy<AppEvent>,
     windows: Vec<Browser>,
     runtime: Option<Runtime>,
@@ -121,17 +132,18 @@ impl App {
                 event_loop.display_handle()?,window.window_handle()?,size)
                 .map_err(|e| io::Error::other(format!("Servo OpenGL context: {e:?}")))?);
             context.make_current().map_err(|e| io::Error::other(format!("OpenGL activation: {e:?}")))?;
-            let servo = ServoBuilder::default().event_loop_waker(Box::new(Waker(self.proxy.clone()))).build();
-            servo.setup_logging();
+            let builder = ServoBuilder::default().event_loop_waker(Box::new(Waker(self.proxy.clone())));
+            let servo = if self.private { builder.opts(features::privacy::engine_options()).build() } else { builder.build() };
+            if !self.private { servo.setup_logging(); }
             let events: Events = Default::default();
             let delegate = Rc::new(Delegate { events: events.clone() });
             let profile = Rc::new(RefCell::new(self.initial_profile.take().unwrap_or_default()));
             let writer = Rc::new(profile::Writer::new(self.proxy.clone()));
-            update::start(self.proxy.clone());
+            if !self.private { update::start(self.proxy.clone()); }
             self.runtime = Some(Runtime {
-                surfaces:windowing::Surfaces::new(context.clone(),window.id()),servo,context,
+                private:self.private,surfaces:windowing::Surfaces::new(context.clone(),window.id()),servo,context,
                 delegate,events,profile,writer,updates:Rc::new(RefCell::new(update::State::new())),
-                can_save:self.load_issue.is_none(),
+                can_save:!self.private && self.load_issue.is_none(),
             });
         } else {
             let rt = self.runtime.as_mut().unwrap();
@@ -290,6 +302,7 @@ impl ApplicationHandler<AppEvent> for App {
 }
 
 struct Browser {
+    private: bool,
     gui: egui_glow::EguiGlow,
     tabs: Vec<Tab>,
     selected: usize,
@@ -330,7 +343,7 @@ impl Browser {
         let mut chrome = Chrome::default();
         chrome.sync_address(&tab);
         Self {
-            gui,tabs:vec![tab],selected:0,servo:runtime.servo.clone(),context:runtime.context.clone(),window,
+            private:runtime.private,gui,tabs:vec![tab],selected:0,servo:runtime.servo.clone(),context:runtime.context.clone(),window,
             delegate:runtime.delegate.clone(),
             chrome,profile:runtime.profile.clone(),writer:runtime.writer.clone(),can_save:runtime.can_save,
             notice:notice.unwrap_or_default(),mouse:None,mouse_in_page:false,pressed:Vec::new(),
@@ -391,10 +404,7 @@ impl Browser {
                 EngineEvent::Title(_, title) => {
                     tab.title = title.unwrap_or_default();
                     // Update title without moving a background tab to the top of history.
-                    let label: String = tab.label().chars().take(512).collect();
-                    if let Some(site) = self.profile.borrow_mut().history.iter_mut().find(|site| site.url == profile::history_url(&tab.url)) {
-                        if site.title != label { site.title = label; dirty = true; }
-                    }
+                    dirty |= self.profile.borrow_mut().update_history_title(&tab.url, &tab.label());
                 }
                 EngineEvent::Crash(_, reason) => { tab.crash = Some(reason); }
                 EngineEvent::Closed(_) => { closed.push(id); }
@@ -411,6 +421,7 @@ impl Browser {
     }
 
     fn save(&mut self) {
+        if self.private { return; }
         if self.can_save { self.writer.submit(&self.profile.borrow()); }
         else { self.notice = "Profile not written because it could not be loaded. See README.".into(); }
     }
@@ -442,7 +453,8 @@ impl Browser {
     }
 
     fn navigate(&mut self, raw: &str) {
-        match address::resolve(raw) {
+        let search = self.profile.borrow().settings.search;
+        match address::resolve_with(raw, search) {
             Ok(url) => {
                 let active = &mut self.tabs[self.selected];
                 active.url = url.clone();
@@ -473,6 +485,9 @@ impl Browser {
             Command::Go(raw) => self.navigate(&raw),
             Command::Home => self.navigate(address::HOME),
             Command::NewTab => self.new_tab(),
+            Command::PrivateWindow => {
+                if let Err(error) = features::privacy::launch() { self.notice = format!("Could not launch private window: {error}"); }
+            }
             Command::NewWindow => self.window_action = Some(windowing::Action::New),
             Command::BeginDrag(index) => self.dragged_tab = self.tabs.get(index).map(|t|t.view.id()),
             Command::Detach(index) => self.window_action = Some(windowing::Action::Detach(index)),
@@ -516,19 +531,28 @@ impl Browser {
                     }
                 } else { self.active().view.reload(); }
             }
-            Command::Bookmark => {
+            Command::Bookmark if !self.private => {
                 let url = self.active().url.clone();
                 let title = self.active().label();
                 let dirty = self.profile.borrow_mut().toggle_bookmark(&url, &title);
                 if dirty { self.save(); }
             }
             Command::Shelf(shelf) => {
-                self.chrome.shelf = (self.chrome.shelf != Some(shelf)).then_some(shelf);
+                self.chrome.toggle_shelf(shelf);
+                self.set_page_focus(false);
             }
             Command::RestartToUpdate => {
                 if self.updates.borrow().ready.is_some() {
                     self.restart_for_update = true;
                 }
+            }
+            Command::Settings(mut settings) => {
+                if self.private { settings.record_history = false; }
+                self.profile.borrow_mut().settings = settings;
+                self.save();
+            }
+            Command::RemoveHistory(url) => {
+                if self.profile.borrow_mut().remove_history(&url) { self.save(); }
             }
             Command::ClearHistory => { self.profile.borrow_mut().history.clear(); self.save(); }
             Command::RemoveBookmark(url) => {
@@ -546,7 +570,7 @@ impl Browser {
         let _ = self.context.make_current();
         let mut commands = Vec::new();
         self.gui.run(&self.window, |root| {
-            commands = self.chrome.draw(root, &self.tabs, self.selected, &self.profile.borrow(), &self.notice, &self.updates.borrow());
+            commands = self.chrome.draw(root, &self.tabs, self.selected, &self.profile.borrow(), &self.notice, &self.updates.borrow(), self.private);
         });
         // Bind the OS window framebuffer (not a tab framebuffer) before egui.
         self.context.prepare_for_rendering();
@@ -555,7 +579,7 @@ impl Browser {
         // Apply commands only after the callbacks from this frame have finished:
         // closing a tab may destroy its framebuffer.
         for command in commands { self.command(command); }
-        self.window.set_title(&format!("{} — liquid", self.active().label()));
+        self.window.set_title(if self.private { "Luminary — Private window".into() } else { format!("{} — Luminary", self.active().label()) }.as_str());
     }
 
     fn page_point(&self) -> Option<DevicePoint> {
@@ -587,6 +611,10 @@ impl Browser {
 
     fn shortcut(&mut self, key: KeyCode) -> bool {
         let command = if cfg!(target_os = "macos") { self.modifiers.super_key() } else { self.modifiers.control_key() };
+        if command && self.modifiers.shift_key() && key == KeyCode::KeyN {
+            self.command(Command::PrivateWindow);
+            return true;
+        }
         match (command, self.modifiers.alt_key(), key) {
             (true, _, KeyCode::KeyL) => {
                 self.set_page_focus(false);
@@ -597,6 +625,8 @@ impl Browser {
             (true, _, KeyCode::KeyN) => self.command(Command::NewWindow),
             (true, _, KeyCode::KeyW) => self.command(Command::Close(self.selected)),
             (true, _, KeyCode::KeyR) | (_, _, KeyCode::F5) => self.command(Command::Reload),
+            (true, _, KeyCode::KeyH) => self.command(Command::Shelf(chrome::Shelf::History)),
+            (true, _, KeyCode::Comma) => self.command(Command::Shelf(chrome::Shelf::Settings)),
             (true, _, KeyCode::KeyD) => self.command(Command::Bookmark),
             (_, true, KeyCode::ArrowLeft) => self.command(Command::Back),
             (_, true, KeyCode::ArrowRight) => self.command(Command::Forward),

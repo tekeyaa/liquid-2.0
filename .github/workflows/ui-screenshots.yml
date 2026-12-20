@@ -63,7 +63,7 @@ jobs:
           printf '%s\n' '<!doctype html><title>Second page</title><h1>Second page</h1>' > out/fixture/second.html
           python3 -m http.server 8765 --bind 127.0.0.1 --directory out/fixture > out/http.log 2>&1 &
           trap 'kill $! 2>/dev/null || true' EXIT
-          xvfb-run -a -s "-screen 0 1280x800x24 +extension GLX" bash -e <<'BASH'
+          xvfb-run -a -s "-screen 0 1440x900x24 +extension GLX" bash -e <<'BASH'
           export LIBGL_ALWAYS_SOFTWARE=1
           export XDG_RUNTIME_DIR="$(mktemp -d)"
           export XDG_DATA_HOME="$(mktemp -d)"
@@ -78,15 +78,15 @@ jobs:
               if ! kill -0 "$pid" 2>/dev/null; then
                 cat "out/ui-preview/$name.log"; return 1
               fi
-              wid="$(xdotool search --onlyvisible --pid "$pid" --name liquid 2>/dev/null | head -n 1 || true)"
+              wid="$(xdotool search --onlyvisible --pid "$pid" --name Luminary 2>/dev/null | head -n 1 || true)"
               if [ -n "$wid" ]; then break; fi
               sleep 1
             done
             if [ -z "$wid" ]; then cat "out/ui-preview/$name.log"; kill "$pid" || true; return 1; fi
-            xdotool windowsize "$wid" 1280 800
+            xdotool windowsize "$wid" 1440 900
             xdotool windowmove "$wid" 0 0
             xdotool windowfocus "$wid"
-            xdotool mousemove 1279 799
+            xdotool mousemove 1439 899
             sleep 3
             if [ "$#" -gt 0 ]; then
               xdotool key --clearmodifiers ctrl+l
@@ -110,6 +110,14 @@ jobs:
             sleep 4
             kill -0 "$pid" || { cat "out/ui-preview/$name.log"; return 1; }
             import -window "$wid" "out/ui-preview/$name.png"
+            if [ "$name" = "02-dark" ]; then
+              xdotool key --clearmodifiers ctrl+comma
+              sleep 2
+              import -window "$wid" "out/ui-preview/07-settings.png"
+              xdotool key --clearmodifiers ctrl+h
+              sleep 2
+              import -window "$wid" "out/ui-preview/08-history.png"
+            fi
             if [ "$name" = "01-light" ]; then
               xdotool windowsize "$wid" 700 460
               sleep 3
@@ -122,6 +130,23 @@ jobs:
           capture 01-light 0
           capture 02-dark 1
           capture 03-servo-page 0 http://127.0.0.1:8765/
+          # Capture the actual independent private process.
+          ./target/debug/liquid --private > out/ui-preview/09-private.log 2>&1 &
+          private_pid=$!
+          private_wid=""
+          for i in $(seq 1 60); do
+            kill -0 "$private_pid" || { cat out/ui-preview/09-private.log; exit 1; }
+            private_wid="$(xdotool search --onlyvisible --pid "$private_pid" --name "Luminary.*Private" 2>/dev/null | head -n1 || true)"
+            if [ -n "$private_wid" ]; then break; fi
+            sleep 1
+          done
+          [ -n "$private_wid" ] || { kill "$private_pid" || true; exit 1; }
+          xdotool windowsize "$private_wid" 1440 900
+          xdotool windowmove "$private_wid" 0 0
+          sleep 3
+          import -window "$private_wid" out/ui-preview/09-private.png
+          kill "$private_pid"
+          wait "$private_pid" || true
           # Use a window manager for genuine WM close events in the multi-window test.
           openbox > out/ui-preview/05-window-manager.log 2>&1 &
           sleep 1
@@ -129,7 +154,7 @@ jobs:
           ./target/debug/liquid > out/ui-preview/05-windows.log 2>&1 &
           pid=$!
           trap 'kill "$pid" 2>/dev/null || true' EXIT
-          ids() { xdotool search --onlyvisible --pid "$pid" --name liquid 2>/dev/null || true; }
+          ids() { xdotool search --onlyvisible --pid "$pid" --name Luminary 2>/dev/null || true; }
           count_windows() { ids | awk 'NF{n++}END{print n+0}'; }
           wait_count() {
             local expected="$1"
@@ -187,8 +212,8 @@ jobs:
           xdotool key --clearmodifiers ctrl+t
           wait_name "$first" "New tab"
           # Drag the original (first) tab caption out to the unused desktop.
-          xdotool mousemove --window "$first" 150 29 mousedown 1
-          xdotool mousemove --window "$first" 200 30
+          xdotool mousemove --window "$first" 216 29 mousedown 1
+          xdotool mousemove --window "$first" 250 30
           sleep 0.7
           xdotool mousemove 1260 780
           sleep 0.7
