@@ -36,7 +36,34 @@ adb shell input keyevent 66
 wait_log 'SMOKE_HTTPS_EXAMPLE_COM'
 sleep 3
 capture website
-adb shell input keyevent 4 || true
+# Replace the current URL in the address editor and load a second real HTTPS page.
+tap 130 52
+adb shell input keyevent 123
+adb shell input keyevent $(printf '67 %.0s' {1..32})
+adb shell input text 'https://example.org'
+adb shell input keyevent 66
+wait_log 'SMOKE_HTTPS_EXAMPLE_ORG'
+sleep 2
+capture second-website
+
+# Back and forward must emit real Servo URL changes, not just UI actions.
+adb logcat -c
+tap 32 724
+wait_log 'SMOKE_URL_EXAMPLE_COM'
+capture navigation-back
+adb logcat -c
+tap 82 724
+wait_log 'SMOKE_URL_EXAMPLE_ORG'
+capture navigation-forward
+
+# Create an independent tab and open the tab overlay.
+tap 182 724
+wait_log 'SMOKE_TAB_COUNT_2'
+capture new-tab
+tap 232 724
+wait_log 'SMOKE_TAB_OVERLAY_OPEN'
+capture tabs
+
 # Verify actual app process remains alive.
 adb shell pidof org.luminary.browser
 adb shell input keyevent 3

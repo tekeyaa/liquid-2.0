@@ -101,7 +101,7 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Verify native startup, HTTPS and resume
+      - name: Verify native startup, HTTPS, tabs, history and resume
         if: matrix.abi == 'x86_64'
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -142,4 +142,4 @@ jobs:
           gh release create "$tag" out/Luminary-Android-arm64-v8a.apk out/Luminary-Android-arm64-v8a.sha256 screenshots/*.png \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false \
             --title "Luminary Android Alpha 1 (test)" \
-            --notes "Native Rust interface with Servo 0.8.0. Android 10+, ARM64. Debug-signed test build; not suitable for stable upgrades. HTTPS startup and resume were verified on an x86_64 emulator; physical ARM64 testing and full browser compatibility remain outstanding."
+            --notes "Native Rust interface with Servo 0.8.0. Android 10+, ARM64. Debug-signed test build; not suitable for stable upgrades. HTTPS startup, back/forward, tab creation and resume were verified on an x86_64 emulator; physical ARM64 testing and full browser compatibility remain outstanding."

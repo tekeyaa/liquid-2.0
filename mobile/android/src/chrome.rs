@@ -93,7 +93,11 @@ impl Chrome {
                     if action(ui, "›", "Forward", tab.view.can_go_forward()) { commands.push(Command::Forward); }
                     if action(ui, "↻", "Reload", true) { commands.push(Command::Reload); }
                     if action(ui, "+", "New tab", tabs.len() < max_tabs) { commands.push(Command::New); }
-                    if action(ui, &tabs.len().to_string(), "Tabs", true) { self.tabs_open = true; }
+                    if action(ui, &tabs.len().to_string(), "Tabs", true) {
+                        self.tabs_open = true;
+                        #[cfg(feature = "smoke-test")]
+                        log::info!("SMOKE_TAB_OVERLAY_OPEN");
+                    }
                 });
             });
         let rect = root.available_rect_before_wrap();
