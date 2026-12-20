@@ -40,7 +40,8 @@ impl Default for Chrome {
 struct Palette {
     ink: Color32, muted: Color32, accent: Color32, glass: Color32, active: Color32,
     edge: Color32, highlight: Color32, hover: Color32, shadow: Color32,
-    gradient: [Color32; 4],
+    background: Color32,
+    ambient: Color32,
 }
 impl Palette {
     fn new(dark: bool) -> Self {
@@ -48,27 +49,27 @@ impl Palette {
             Self {
                 ink: Color32::from_rgb(245,245,244), muted: Color32::from_rgb(196,199,204),
                 accent: Color32::from_rgb(233,183,125),
-                glass: Color32::from_rgb(53,57,65),
-                active: Color32::from_rgb(78,75,72),
-                edge: Color32::from_rgb(145,151,164),
-                highlight: Color32::from_rgba_unmultiplied(255,235,203,200),
+                glass: Color32::from_rgb(48,52,58),
+                active: Color32::from_rgb(61,65,72),
+                edge: Color32::from_rgba_unmultiplied(205,215,230,85),
+                highlight: Color32::from_rgba_unmultiplied(245,248,255,190),
                 shadow: Color32::from_black_alpha(77),
                 hover: Color32::from_rgba_unmultiplied(175,200,245,30),
-                gradient: [Color32::from_rgb(32,35,41), Color32::from_rgb(68,59,52),
-                    Color32::from_rgb(44,49,58), Color32::from_rgb(52,42,38)],
+                background: Color32::from_rgb(29,32,37),
+                ambient: Color32::from_rgb(37,40,45),
             }
         } else {
             Self {
                 ink: Color32::from_rgb(32,35,41), muted: Color32::from_rgb(83,89,99),
                 accent: Color32::from_rgb(135,81,29),
-                glass: Color32::from_rgb(245,244,241),
-                active: Color32::from_rgb(255,250,242),
-                edge: Color32::from_rgb(174,172,168),
+                glass: Color32::from_rgb(245,247,249),
+                active: Color32::from_rgb(225,230,235),
+                edge: Color32::from_rgba_unmultiplied(96,112,129,85),
                 highlight: Color32::WHITE,
                 shadow: Color32::from_rgba_unmultiplied(58,85,133,36),
                 hover: Color32::from_rgba_unmultiplied(255,255,255,105),
-                gradient: [Color32::from_rgb(231,229,225), Color32::from_rgb(244,214,177),
-                    Color32::from_rgb(208,219,229), Color32::from_rgb(226,218,206)],
+                background: Color32::from_rgb(236,239,242),
+                ambient: Color32::from_rgb(228,231,235),
             }
         }
     }
@@ -81,7 +82,7 @@ fn apply_theme(ctx: &egui::Context, dark: bool) {
     let p = Palette::new(dark);
     let mut visuals = if dark { egui::Visuals::dark() } else { egui::Visuals::light() };
     visuals.panel_fill = Color32::TRANSPARENT;
-    visuals.window_fill = p.gradient[0];
+    visuals.window_fill = p.background;
     visuals.extreme_bg_color = p.glass;
     visuals.override_text_color = Some(p.ink);
     visuals.selection.bg_fill = p.active;
@@ -105,8 +106,7 @@ fn surface<R>(ui: &mut egui::Ui, p: &Palette, selected: bool, radius: u8,
     let screen = ui.ctx().content_rect();
     let response = glass(p, selected, radius, margin)
         .fill(Color32::TRANSPARENT)
-        // The procedural surface is opaque. A shadow drawn over it with a
-        // transparent egui Frame would wrongly darken the entire interior.
+        // Do not paint a full shadow over the translucent material.
         .shadow(egui::epaint::Shadow::default())
         .show(ui, content);
     painter.set(slot, material::surface(p,screen,response.response.rect.shrink(1.0),radius as f32,selected));
@@ -142,7 +142,7 @@ fn specular(ui: &egui::Ui, rect: egui::Rect, radius: f32, p: &Palette) {
 
 // Original line icons, rendered by egui (no icon fonts or web chrome).
 #[derive(Clone, Copy)]
-enum Glyph { Back, Forward, Reload, Plus, Close, Bookmark, Menu, Search, Go, Home, Settings, History, Private, Window }
+enum Glyph { Back, Forward, Reload, Plus, Close, Bookmark, Menu, Search, Go, Home, Settings }
 fn icon(ui: &mut egui::Ui, p: &Palette, glyph: Glyph, tooltip: &str, enabled: bool, selected: bool, size: f32) -> bool {
     let (r, response) = ui.allocate_exact_size(Vec2::splat(size), if enabled { egui::Sense::click() } else { egui::Sense::hover() });
     let response = response.on_hover_text(tooltip);
@@ -176,18 +176,6 @@ fn icon(ui: &mut egui::Ui, p: &Palette, glyph: Glyph, tooltip: &str, enabled: bo
                 pt(0.0,2.0),pt(-4.5,6.0),pt(-4.5,-6.0)];
             painter.add(egui::Shape::line(points,s));
         }
-        Glyph::Window => {
-            painter.rect_stroke(egui::Rect::from_center_size(c,Vec2::new(15.0,12.0)),3.0,s,egui::StrokeKind::Inside);
-            line((-6.0,-2.0),(6.0,-2.0));
-        }
-        Glyph::History => {
-            painter.circle_stroke(c,7.0,s);
-            line((0.0,-4.0),(0.0,0.0)); line((0.0,0.0),(3.0,2.0));
-        }
-        Glyph::Private => {
-            painter.add(egui::Shape::line(vec![pt(0.0,-8.0),pt(7.0,-5.0),pt(6.0,3.0),pt(0.0,8.0),pt(-6.0,3.0),pt(-7.0,-5.0),pt(0.0,-8.0)],s));
-            line((-3.0,0.0),(-1.0,2.0)); line((-1.0,2.0),(3.0,-2.0));
-        }
         Glyph::Settings => {
             painter.circle_stroke(c, 4.0, s);
             for i in 0..8 {
@@ -201,18 +189,6 @@ fn icon(ui: &mut egui::Ui, p: &Palette, glyph: Glyph, tooltip: &str, enabled: bo
         Glyph::Home => { line((-6.0,0.0),(0.0,-6.0)); line((0.0,-6.0),(6.0,0.0)); line((-4.0,-2.0),(-4.0,6.0)); line((-4.0,6.0),(4.0,6.0)); line((4.0,6.0),(4.0,-2.0)); }
     }
     enabled && response.clicked()
-}
-
-fn navigation_row(ui: &mut egui::Ui, p: &Palette, label: &str, glyph: Glyph,
-    command: Command, active: bool, commands: &mut Vec<Command>) {
-    surface(ui,p,active,10,egui::Margin::symmetric(6,2),|ui| {
-        ui.horizontal(|ui| {
-            let clicked = icon(ui,p,glyph,label,true,active,32.0);
-            let label_clicked = ui.add_sized([ui.available_width().max(20.0),32.0],
-                egui::Button::new(RichText::new(label).size(14.0)).frame(false)).clicked();
-            if clicked || label_clicked { commands.push(command); }
-        });
-    });
 }
 
 fn brand(ui: &mut egui::Ui, p: &Palette, size: f32) {
@@ -239,7 +215,9 @@ fn settings_dialog(
     let width = (screen.width() - 64.0).clamp(160.0, 508.0);
     let response = egui::Modal::new(egui::Id::new("luminary-settings-dialog"))
         .backdrop_color(Color32::from_black_alpha(125))
-        .frame(glass(p, false, 22, egui::Margin::same(20)).fill(p.glass))
+        .frame(glass(p, false, 22, egui::Margin::same(20))
+            .fill(if home { Color32::TRANSPARENT } else { p.glass.gamma_multiply(0.90) })
+            .shadow(egui::epaint::Shadow::default()))
         .show(ctx, |ui| {
             let paint = ui.painter().clone();
             let slot = paint.add(egui::Shape::Noop);
@@ -310,13 +288,13 @@ fn settings_dialog(
                 ui.label(RichText::new("Changes apply immediately").small().color(p.muted));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     close |= ui.add_sized([92.0, 36.0], egui::Button::new(
-                        RichText::new("Done").strong().color(p.gradient[0])).fill(p.accent)
+                        RichText::new("Done").strong().color(p.background)).fill(p.accent)
                         .corner_radius(12.0)).clicked();
                 });
             });
             if home {
-                // Use the trusted wallpaper for the elevated surface only on
-                // the new-tab page. On real websites the frame remains opaque.
+                // Refract the trusted new-tab background only. Over websites
+                // retain a high-opacity native panel without sampling the page.
                 paint.set(slot,material::surface(p,screen,ui.min_rect().expand(19.0),21.0,true));
             }
         });
@@ -416,9 +394,7 @@ impl Chrome {
                     // Keep the address pill flexible while reserving width for the trailing actions.
                     let width = (ui.available_width()-134.0).max(100.0);
                     let focused = self.focus_address || ui.memory(|m| m.has_focus(egui::Id::new("address")));
-                    let mut field = glass(&p,true,24,egui::Margin::symmetric(8,3));
-                    if focused { field.stroke = Stroke::new(1.0_f32,p.accent.gamma_multiply(0.72)); }
-                    let address = field.show(ui, |ui| {
+                    let address = surface(ui,&p,focused,24,egui::Margin::symmetric(8,3), |ui| {
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 3.0;
                             icon(ui,&p,Glyph::Search,"Address and search",false,false,30.0);
@@ -436,7 +412,10 @@ impl Chrome {
                             }
                         });
                     });
-                    specular(ui,address.response.rect,24.0,&p);
+                    if focused {
+                        ui.painter().rect_stroke(address.response.rect.shrink(0.5),24.0,
+                            Stroke::new(1.0,p.accent.gamma_multiply(0.75)),egui::StrokeKind::Inside);
+                    }
                     surface(ui,&p,false,24,egui::Margin::symmetric(5,3), |ui| {
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 2.0;
@@ -482,30 +461,6 @@ impl Chrome {
                 });
         }
 
-        if self.shelf.is_none() && current.url.as_str() == HOME && !private && root.available_width() >= 900.0 {
-            egui::Panel::left("home_navigation").default_size(192.0).resizable(false)
-                .frame(glass(&p,false,16,egui::Margin::same(12)))
-                .show_inside(root, |ui| {
-                    ui.horizontal(|ui| {
-                        brand(ui,&p,28.0);
-                        ui.label(RichText::new("Workspace").size(17.0).strong());
-                    });
-                    ui.add_space(16.0);
-                    for (label, glyph, command, active) in [
-                        ("Home", Glyph::Home, Command::Home, true),
-                        ("New tab", Glyph::Plus, Command::NewTab, false),
-                        ("History", Glyph::History, Command::Shelf(Shelf::History), false),
-                        ("Bookmarks", Glyph::Bookmark, Command::Shelf(Shelf::Bookmarks), false),
-                        ("Private window", Glyph::Private, Command::PrivateWindow, false),
-                        ("Settings", Glyph::Settings, Command::ToggleSettings, false),
-                    ] {
-                        navigation_row(ui,&p,label,glyph,command,active,&mut commands);
-                        ui.add_space(5.0);
-                    }
-                    ui.separator();
-                    ui.label(RichText::new(format!("{} open tabs", tabs.len())).small().color(p.muted));
-                });
-        }
         if let Some(shelf) = self.shelf {
             egui::Panel::left("shelf").default_size(250.0).min_size(180.0).max_size(340.0)
                 .frame(glass(&p,false,18,egui::Margin::same(12)))
@@ -554,121 +509,76 @@ impl Chrome {
                 });
         }
 
-        if self.shelf.is_none() && current.url.as_str() == HOME && !private && root.ctx().content_rect().width() >= 1200.0 {
-            egui::Panel::right("workspace_context").default_size(292.0).resizable(false)
-                .frame(egui::Frame::default().inner_margin(egui::Margin::symmetric(10,12)))
-                .show_inside(root, |ui| {
-                    ui.spacing_mut().item_spacing.y = 10.0;
-                    surface(ui,&p,false,16,egui::Margin::same(14),|ui| {
-                        ui.set_width(ui.available_width());
-                        ui.label(RichText::new("Open tabs").size(20.0).strong());
-                        for (i,tab) in tabs.iter().enumerate().take(6) {
-                            if ui.add_sized([ui.available_width(),36.0],egui::Button::new(tab_caption(tab)).selected(i==selected)).on_hover_text(tab.label()).clicked() {
-                                commands.push(Command::Select(i));
-                            }
-                        }
-                        if ui.add_sized([ui.available_width(),34.0],egui::Button::new("+  New tab")).clicked() { commands.push(Command::NewTab); }
-                    });
-                    surface(ui,&p,false,16,egui::Margin::same(14),|ui| {
-                        ui.set_width(ui.available_width());
-                        ui.label(RichText::new("Recent history").size(20.0).strong());
-                        if profile.history.is_empty() { ui.label(RichText::new("Pages you visit will appear here.").color(p.muted)); }
-                        for site in profile.history.iter().take(5) {
-                            let label = if site.title.is_empty() { &site.url } else { &site.title };
-                            if ui.add_sized([ui.available_width(),32.0],egui::Button::new(label.chars().take(30).collect::<String>())).on_hover_text(&site.url).clicked() {
-                                commands.push(Command::Go(site.url.clone()));
-                            }
-                        }
-                        if ui.button("View history").clicked() { commands.push(Command::Shelf(Shelf::History)); }
-                    });
-                });
-        }
-
         let rect = root.available_rect_before_wrap();
         self.viewport = None;
 
         if current.url.as_str() == HOME {
-            egui::CentralPanel::default().frame(egui::Frame::default().inner_margin(egui::Margin::same(12)))
+            egui::CentralPanel::default().frame(egui::Frame::default().inner_margin(egui::Margin::same(16)))
                 .show_inside(root, |ui| {
-                    let compact = ui.available_height() < 450.0;
-                    egui::ScrollArea::vertical().id_salt("workspace-scroll").auto_shrink([false,false]).show(ui, |ui| {
-                        surface(ui,&p,false,22,egui::Margin::same(if compact {12} else {24}),|ui| {
-                            ui.set_width(ui.available_width());
-                            ui.add_space(if compact {4.0} else {24.0});
-                            ui.vertical_centered(|ui| {
-                                brand(ui, &p, if compact {38.0} else {70.0});
-                                ui.label(RichText::new(if private { "Private browsing" } else { "Luminary" }).size(if compact {30.0} else {44.0}).color(p.ink).strong());
-                                if private { ui.label("Separate session · No saved browser history"); }
-                                ui.add_space(if compact {10.0} else {24.0});
-                            });
-                            let width = ui.available_width().min(660.0);
-                            let inset = ((ui.available_width()-width)/2.0).max(0.0);
-                            ui.horizontal(|ui| {
-                                ui.add_space(inset);
-                                let focus_id = egui::Id::new("home-search");
-                                surface(ui,&p,true,26,egui::Margin::symmetric(9,5), |ui| {
-                                    ui.horizontal(|ui| {
-                                        ui.spacing_mut().item_spacing.x = 4.0;
-                                        icon(ui,&p,Glyph::Search,"Search the web",false,false,38.0);
-                                        let editor = ui.add_sized([(width-110.0).max(55.0),44.0],
-                                            egui::TextEdit::singleline(&mut self.home_query).id(focus_id)
-                                                .hint_text("Search the web or enter a URL")
-                                                .font(egui::FontId::proportional(16.0))
-                                                .frame(egui::Frame::default().inner_margin(egui::Margin::symmetric(3,10))));
-                                        let submitted = editor.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                                        let clicked = icon(ui,&p,Glyph::Go,"Search",true,false,44.0);
-                                        if (submitted || clicked) && !self.home_query.trim().is_empty() {
-                                            commands.push(Command::Go(std::mem::take(&mut self.home_query)));
-                                        }
-                                    });
-                                });
-                            });
-                            ui.add_space(if compact {10.0} else {28.0});
+                    let available_height = ui.available_height();
+                    let compact = available_height < 420.0;
+                    egui::ScrollArea::vertical().id_salt("new-tab-scroll").auto_shrink([false,false]).show(ui, |ui| {
+                        ui.add_space((available_height * if compact {0.12} else {0.23}).max(4.0));
+                        ui.vertical_centered(|ui| {
+                            brand(ui, &p, if compact {42.0} else {70.0});
+                            ui.add_space(10.0);
+                            ui.label(RichText::new(if private { "Private browsing" } else { "Luminary" })
+                                .size(if compact {30.0} else {44.0}).color(p.ink).strong());
+                            ui.add_space(if compact {16.0} else {30.0});
                         });
-                        ui.add_space(12.0);
-                        if private {
-                            ui.label("Private browsing does not hide your activity from websites or your network.");
-                        } else {
-                            surface(ui,&p,false,16,egui::Margin::same(14),|ui| {
-                                ui.set_width(ui.available_width());
-                                ui.label(RichText::new("Quick actions").size(20.0).strong());
-                                ui.add_space(6.0);
-                                let tile_width = if compact {76.0} else {90.0};
-                                ui.horizontal_wrapped(|ui| {
-                                    for (label, glyph, command) in [
-                                        ("New tab",Glyph::Plus,Command::NewTab),
-                                        ("New window",Glyph::Window,Command::NewWindow),
-                                        ("History",Glyph::History,Command::Shelf(Shelf::History)),
-                                        ("Bookmarks",Glyph::Bookmark,Command::Shelf(Shelf::Bookmarks)),
-                                        ("Private",Glyph::Private,Command::PrivateWindow),
-                                        ("Settings",Glyph::Settings,Command::ToggleSettings),
-                                    ] {
-                                        surface(ui,&p,false,12,egui::Margin::same(6),|ui| {
-                                            ui.allocate_ui_with_layout(Vec2::new(tile_width,70.0),egui::Layout::top_down(egui::Align::Center),|ui| {
-                                                let icon_clicked = icon(ui,&p,glyph,label,true,false,34.0);
-                                                let text_clicked = ui.add_sized([tile_width,28.0],egui::Button::new(label).frame(false)).clicked();
-                                                if icon_clicked || text_clicked { commands.push(command); }
-                                            });
-                                        });
+                        let width = ui.available_width().min(630.0);
+                        let inset = ((ui.available_width()-width)/2.0).max(0.0);
+                        ui.horizontal(|ui| {
+                            ui.add_space(inset);
+                            let focus_id = egui::Id::new("home-search");
+                            let focused = ui.memory(|m| m.has_focus(focus_id));
+                            let field = surface(ui,&p,focused,28,egui::Margin::symmetric(9,5), |ui| {
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 4.0;
+                                    icon(ui,&p,Glyph::Search,"Search the web",false,false,38.0);
+                                    let editor = ui.add_sized([(width-110.0).max(55.0),44.0],
+                                        egui::TextEdit::singleline(&mut self.home_query).id(focus_id)
+                                            .hint_text("Search the web or enter a URL")
+                                            .font(egui::FontId::proportional(16.0))
+                                            .frame(egui::Frame::default().inner_margin(egui::Margin::symmetric(3,10))));
+                                    let submitted = editor.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                                    let clicked = icon(ui,&p,Glyph::Go,"Search",true,false,44.0);
+                                    if (submitted || clicked) && !self.home_query.trim().is_empty() {
+                                        commands.push(Command::Go(std::mem::take(&mut self.home_query)));
                                     }
                                 });
                             });
-                            if !compact {
-                                ui.add_space(12.0);
-                                surface(ui,&p,false,16,egui::Margin::same(14),|ui| {
-                                    ui.set_width(ui.available_width());
-                                    ui.label(RichText::new("Bookmarks").size(20.0).strong());
-                                    if profile.bookmarks.is_empty() { ui.label(RichText::new("Save a page using the bookmark icon in the toolbar.").color(p.muted)); }
-                                    ui.horizontal_wrapped(|ui| {
-                                        for site in profile.bookmarks.iter().take(6) {
+                            if focused {
+                                ui.painter().rect_stroke(field.response.rect.shrink(0.5),28.0,
+                                    Stroke::new(1.0,p.accent.gamma_multiply(0.75)),egui::StrokeKind::Inside);
+                            }
+                        });
+                        if private {
+                            ui.add_space(20.0);
+                            ui.vertical_centered(|ui| {
+                                ui.label(RichText::new("Private browsing does not hide your activity from websites or your network.").color(p.muted));
+                            });
+                        } else if !profile.bookmarks.is_empty() {
+                            ui.add_space(24.0);
+                            // Real user bookmarks only. No dashboard, placeholder widgets or duplicate tab list.
+                            let count = profile.bookmarks.len().min(5);
+                            let columns = ((width / 112.0).floor() as usize).clamp(1, count);
+                            let tile_width = (width / columns as f32 - 10.0).clamp(80.0,126.0);
+                            let row_width = columns as f32*(tile_width+8.0)-8.0;
+                            ui.vertical_centered(|ui| {
+                                for group in profile.bookmarks[..count].chunks(columns) {
+                                    ui.horizontal(|ui| {
+                                        ui.add_space(((ui.available_width()-row_width)/2.0).max(0.0));
+                                        for site in group {
                                             let label = if site.title.is_empty() { &site.url } else { &site.title };
-                                            if ui.add_sized([132.0,46.0],egui::Button::new(label.chars().take(18).collect::<String>())).on_hover_text(&site.url).clicked() {
+                                            if ui.add_sized([tile_width,40.0],egui::Button::new(label.chars().take(17).collect::<String>()))
+                                                .on_hover_text(&site.url).clicked() {
                                                 commands.push(Command::Go(site.url.clone()));
                                             }
                                         }
                                     });
-                                });
-                            }
+                                }
+                            });
                         }
                     });
                 });

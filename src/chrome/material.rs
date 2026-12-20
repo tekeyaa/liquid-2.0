@@ -11,27 +11,11 @@ fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
 
 fn bell(v: f32, width: f32) -> f32 { (-0.5 * (v / width).powi(2)).exp() }
 
-// Two broad, asymmetric ribbons, warm grazing light and cool reflected edges.
-// The low-contrast centre intentionally leaves room for readable native chrome.
+// Dew: a near-neutral flat field. A small luminance change is the only
+// background variation; no coloured ribbons or full-window glass gradients.
 pub(super) fn wallpaper(p: &Palette, x: f32, y: f32) -> Color32 {
-    let dark = p.ink.r() > 200;
-    let base = p.gradient[0];
-    let mut c = mix(base, p.gradient[2], 0.30 + 0.36 * bell(x - 0.73, 0.33));
-    let warm = bell(x - 0.10, 0.30) * bell(y - 0.12, 0.43);
-    c = mix(c, p.gradient[1], warm * 0.55);
-    let ribbon = y - (0.98 - 0.83*x + 0.17*(x*6.2+0.25).sin());
-    let upper = y - (0.23 - 0.44*x + 0.14*(x*4.5-0.8).sin());
-    let cool = if dark { Color32::from_rgb(106,128,154) } else { Color32::from_rgb(183,201,220) };
-    let silver = if dark { Color32::from_rgb(162,174,187) } else { Color32::from_rgb(255,255,255) };
-    let amber = if dark { Color32::from_rgb(202,151,98) } else { Color32::from_rgb(223,176,129) };
-    c = mix(c, cool, 0.48*bell(ribbon+0.03,0.15));
-    c = mix(c, silver, 0.52*bell(ribbon+0.05,0.052));
-    c = mix(c, amber, 0.63*bell(ribbon-0.014,0.030)*bell(x-0.40,0.38));
-    c = mix(c, silver, 0.60*bell(ribbon,0.016));
-    c = mix(c, cool, 0.25*bell(upper,0.10));
-    c = mix(c, amber, 0.48*bell(upper,0.026)*bell(x-0.24,0.31));
-    c = mix(c, silver, 0.38*bell(upper+0.015,0.018));
-    c
+    let light = (0.65*x+0.35*y).clamp(0.0,1.0);
+    mix(p.background,p.ambient,light*0.65)
 }
 
 fn sample(p: &Palette, screen: Rect, pos: Pos2) -> Color32 {
@@ -42,8 +26,8 @@ fn sample(p: &Palette, screen: Rect, pos: Pos2) -> Color32 {
 pub(super) fn background(ui: &Ui, p: &Palette) {
     let r = ui.max_rect();
     if !r.is_positive() { return; }
-    const X: u32 = 144;
-    const Y: u32 = 90;
+    const X: u32 = 12;
+    const Y: u32 = 8;
     let mut mesh = Mesh::default();
     for row in 0..=Y {
         let y = row as f32 / Y as f32;
@@ -66,8 +50,13 @@ fn triangles(mesh: &mut Mesh, x: u32, y: u32) {
     }
 }
 
-// Refracted sample of the analytic wallpaper. The signed rounded-box distance
-// identifies the edge band; offset is bounded to 3 logical px, blur to 24.
+// Dew optics: high-transmission centre and a narrow, directional meniscus.
+// The signed distance confines refraction to the edge of the droplet.
+fn bend(normal: Vec2, distance: f32) -> Vec2 {
+    let edge = (1.0-distance.max(0.0)/8.0).clamp(0.0,1.0);
+    normal * (3.0*edge*edge)
+}
+
 pub(super) fn surface(p: &Palette, screen: Rect, rect: Rect, radius: f32, active: bool) -> Shape {
     if !rect.is_positive() { return Shape::Noop; }
     let radius = radius.min(rect.width()*0.5).min(rect.height()*0.5);
@@ -102,16 +91,24 @@ pub(super) fn surface(p: &Palette, screen: Rect, rect: Rect, radius: f32, active
             let normal = if outside.length_sq()>0.0001 {
                 Vec2::new(outside.x*d.x.signum(),outside.y*d.y.signum()).normalized()
             } else if q.x>q.y { Vec2::new(d.x.signum(),0.0) } else { Vec2::new(0.0,d.y.signum()) };
-            let edge = (1.0-(-dist).max(0.0)/12.0).clamp(0.0,1.0);
-            let source = pos-normal*(3.0*edge*edge);
+            let edge = (1.0-(-dist).max(0.0)/8.0).clamp(0.0,1.0);
+            let source = pos-bend(normal,-dist);
             let mut color = sample(p,screen,source);
-            for offset in [Vec2::new(12.0,0.0),Vec2::new(-12.0,0.0),Vec2::new(0.0,12.0),Vec2::new(0.0,-12.0)] {
+            for offset in [Vec2::new(4.0,0.0),Vec2::new(-4.0,0.0),Vec2::new(0.0,4.0),Vec2::new(0.0,-4.0)] {
                 color = mix(color,sample(p,screen,source+offset),0.20);
             }
-            color = mix(color,p.glass,if active {0.58} else {0.48});
-            let light = if dark {Color32::from_rgb(165,176,190)} else {Color32::WHITE};
-            color = mix(color,light,0.10*(1.0-v).powi(3)+0.10*edge);
-            if active { color = mix(color,p.accent,0.10*bell(u-0.23,0.24)*edge); }
+            color = mix(color,p.glass,if active {0.62} else {0.38});
+            let light = if dark {Color32::from_rgb(222,232,245)} else {Color32::WHITE};
+            let shade = if dark {Color32::from_rgb(15,18,23)} else {Color32::from_rgb(145,158,174)};
+            // A directional reflection on the upper-left rim and subtle
+            // opposing dark rim, like the meniscus of a water droplet.
+            let grazing = (-0.75*normal.y-0.45*normal.x).clamp(0.0,1.0);
+            let opposite = (0.75*normal.y+0.45*normal.x).clamp(0.0,1.0);
+            color = mix(color,light,edge.powi(3)*(0.12+0.32*grazing));
+            color = mix(color,shade,edge.powi(3)*opposite*0.18);
+            if active { color = mix(color,p.accent,0.035*edge*bell(u-0.23,0.24)); }
+            // Real premultiplied alpha blending over the trusted chrome.
+            color = color.gamma_multiply(0.80 + 0.16*edge);
             mesh.colored_vertex(pos,color);
         }
     }
@@ -122,6 +119,14 @@ pub(super) fn surface(p: &Palette, screen: Rect, rect: Rect, radius: f32, active
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn dew_refraction_is_local_and_bounded() {
+        let n = Vec2::new(1.0,0.0);
+        assert_eq!(bend(n,0.0),Vec2::new(3.0,0.0));
+        assert_eq!(bend(n,8.0),Vec2::ZERO);
+        assert!(bend(n,4.0).length() < 3.0);
+    }
+
     #[test]
     fn wallpaper_is_opaque_and_responds_to_position() {
         for dark in [false,true] {
