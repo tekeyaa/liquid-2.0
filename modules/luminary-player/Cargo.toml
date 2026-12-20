@@ -1,0 +1,23 @@
+[package]
+name = "luminary-player"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+description = "Independent Luminary desktop media player module"
+
+[lib]
+name = "luminary_player"
+path = "src/lib.rs"
+
+[[bin]]
+name = "luminary-player"
+path = "src/main.rs"
+
+[target.'cfg(windows)'.dependencies]
+eframe = { version = "=0.31.1", default-features = false, features = ["glow", "default_fonts"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
+raw-window-handle = "0.6"
+rfd = "0.15"
+serde_json = "1"
+uuid = { version = "1", features = ["v4"] }
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_System_Threading", "Win32_System_JobObjects", "Win32_Security"] }
