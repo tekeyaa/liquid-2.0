@@ -10,6 +10,7 @@ luminary-module-api.workspace = true
 [features]
 default = []
 probe = ["dep:tokio", "dep:reqwest", "dep:getrandom", "dep:base64"]
+ui = ["probe", "dep:eframe", "dep:image"]
 
 [dependencies.tokio]
 version = "1"
@@ -34,3 +35,20 @@ optional = true
 name = "luminary-zapret-probe"
 path = "src/bin/probe.rs"
 required-features = ["probe"]
+
+[dependencies.eframe]
+version = "=0.31.1"
+optional = true
+default-features = false
+features = ["glow", "default_fonts", "x11"]
+
+[dependencies.image]
+version = "0.25"
+optional = true
+default-features = false
+features = ["png"]
+
+[[bin]]
+name = "luminary-zapret-desktop"
+path = "src/bin/desktop.rs"
+required-features = ["ui"]

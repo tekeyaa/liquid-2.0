@@ -1,0 +1,77 @@
+name: Luminary Zapret desktop UI
+
+on:
+  push:
+    branches: [feature/luminary-zapret]
+    paths:
+      - "luminary-modules/modules/luminary-zapret/**"
+      - ".github/workflows/zapret-ui.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    strategy:
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+      fail-fast: false
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: luminary-modules
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+      - name: Native GUI dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth xdotool imagemagick fonts-dejavu-core libgl1-mesa-dev libegl-dev libxkbcommon-dev libx11-dev libxi-dev libxcursor-dev libxrandr-dev
+      - name: Build native desktop
+        run: cargo +stable build --release -p luminary-zapret --features ui --bin luminary-zapret-desktop
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Windows'
+        with:
+          name: luminary-zapret-desktop-windows-x64
+          path: luminary-modules/target/release/luminary-zapret-desktop.exe
+          if-no-files-found: error
+      - name: Capture actual desktop windows
+        if: runner.os == 'Linux'
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          WINIT_UNIX_BACKEND: x11
+        run: |
+          mkdir -p screenshots
+          xvfb-run -a -s "-screen 0 1440x900x24" bash -eu -c '
+            target/release/luminary-zapret-desktop > screenshots/idle.log 2>&1 &
+            pid=$!
+            trap "kill $pid 2>/dev/null || true" EXIT
+            window=$(xdotool search --sync --onlyvisible --name "Luminary Zapret" | head -1)
+            sleep 2
+            import -window "$window" screenshots/zapret-idle.png
+            kill "$pid" || true
+            wait "$pid" || true
+            target/release/luminary-zapret-desktop --autorun-check > screenshots/results.log 2>&1 &
+            pid=$!
+            window=$(xdotool search --sync --onlyvisible --name "Luminary Zapret" | head -1)
+            sleep 12
+            import -window "$window" screenshots/zapret-results.png
+            kill "$pid" || true
+            wait "$pid" || true
+          '
+          identify screenshots/zapret-idle.png screenshots/zapret-results.png
+          convert screenshots/zapret-results.png -quality 83 screenshots/zapret-preview.jpg
+          base64 -w 1000 screenshots/zapret-preview.jpg | sed 's/^/ZAPRET_SCREEN:/'
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Linux'
+        with:
+          name: luminary-zapret-real-screenshots
+          path: luminary-modules/screenshots
+          if-no-files-found: error
+      - run: cargo +stable clippy -p luminary-zapret --features ui --bin luminary-zapret-desktop -- -D warnings
+      - run: cargo +stable fmt -p luminary-zapret -- --check
