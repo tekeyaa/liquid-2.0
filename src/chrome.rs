@@ -105,6 +105,9 @@ fn surface<R>(ui: &mut egui::Ui, p: &Palette, selected: bool, radius: u8,
     let screen = ui.ctx().content_rect();
     let response = glass(p, selected, radius, margin)
         .fill(Color32::TRANSPARENT)
+        // The procedural surface is opaque. A shadow drawn over it with a
+        // transparent egui Frame would wrongly darken the entire interior.
+        .shadow(egui::epaint::Shadow::default())
         .show(ui, content);
     painter.set(slot, material::surface(p,screen,response.response.rect.shrink(1.0),radius as f32,selected));
     specular(ui,response.response.rect,radius as f32,p);
@@ -314,7 +317,7 @@ fn settings_dialog(
             if home {
                 // Use the trusted wallpaper for the elevated surface only on
                 // the new-tab page. On real websites the frame remains opaque.
-                paint.set(slot,material::surface(p,screen,ui.min_rect().expand(16.0),18.0,true));
+                paint.set(slot,material::surface(p,screen,ui.min_rect().expand(19.0),21.0,true));
             }
         });
     if next != current { commands.push(Command::Settings(next)); }
@@ -630,6 +633,7 @@ impl Chrome {
                                 ui.set_width(ui.available_width());
                                 ui.label(RichText::new("Quick actions").size(20.0).strong());
                                 ui.add_space(6.0);
+                                let tile_width = if compact {76.0} else {90.0};
                                 ui.horizontal_wrapped(|ui| {
                                     for (label, glyph, command) in [
                                         ("New tab",Glyph::Plus,Command::NewTab),
@@ -640,9 +644,9 @@ impl Chrome {
                                         ("Settings",Glyph::Settings,Command::ToggleSettings),
                                     ] {
                                         surface(ui,&p,false,12,egui::Margin::same(6),|ui| {
-                                            ui.allocate_ui_with_layout(Vec2::new(90.0,70.0),egui::Layout::top_down(egui::Align::Center),|ui| {
+                                            ui.allocate_ui_with_layout(Vec2::new(tile_width,70.0),egui::Layout::top_down(egui::Align::Center),|ui| {
                                                 let icon_clicked = icon(ui,&p,glyph,label,true,false,34.0);
-                                                let text_clicked = ui.add_sized([90.0,28.0],egui::Button::new(label).frame(false)).clicked();
+                                                let text_clicked = ui.add_sized([tile_width,28.0],egui::Button::new(label).frame(false)).clicked();
                                                 if icon_clicked || text_clicked { commands.push(command); }
                                             });
                                         });

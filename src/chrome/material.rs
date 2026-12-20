@@ -19,18 +19,18 @@ pub(super) fn wallpaper(p: &Palette, x: f32, y: f32) -> Color32 {
     let mut c = mix(base, p.gradient[2], 0.30 + 0.36 * bell(x - 0.73, 0.33));
     let warm = bell(x - 0.10, 0.30) * bell(y - 0.12, 0.43);
     c = mix(c, p.gradient[1], warm * 0.55);
-    let ribbon = y - (0.98 - 0.83*x + 0.12*(x*6.2+0.25).sin());
+    let ribbon = y - (0.98 - 0.83*x + 0.17*(x*6.2+0.25).sin());
     let upper = y - (0.23 - 0.44*x + 0.14*(x*4.5-0.8).sin());
     let cool = if dark { Color32::from_rgb(106,128,154) } else { Color32::from_rgb(183,201,220) };
     let silver = if dark { Color32::from_rgb(162,174,187) } else { Color32::from_rgb(255,255,255) };
     let amber = if dark { Color32::from_rgb(202,151,98) } else { Color32::from_rgb(223,176,129) };
-    c = mix(c, cool, 0.38*bell(ribbon+0.03,0.12));
-    c = mix(c, silver, 0.45*bell(ribbon+0.05,0.037));
-    c = mix(c, amber, 0.46*bell(ribbon-0.014,0.024)*bell(x-0.40,0.29));
-    c = mix(c, silver, 0.52*bell(ribbon,0.008));
+    c = mix(c, cool, 0.48*bell(ribbon+0.03,0.15));
+    c = mix(c, silver, 0.52*bell(ribbon+0.05,0.052));
+    c = mix(c, amber, 0.63*bell(ribbon-0.014,0.030)*bell(x-0.40,0.38));
+    c = mix(c, silver, 0.60*bell(ribbon,0.016));
     c = mix(c, cool, 0.25*bell(upper,0.10));
-    c = mix(c, amber, 0.38*bell(upper,0.018)*bell(x-0.24,0.31));
-    c = mix(c, silver, 0.33*bell(upper+0.015,0.008));
+    c = mix(c, amber, 0.48*bell(upper,0.026)*bell(x-0.24,0.31));
+    c = mix(c, silver, 0.38*bell(upper+0.015,0.018));
     c
 }
 
@@ -42,8 +42,8 @@ fn sample(p: &Palette, screen: Rect, pos: Pos2) -> Color32 {
 pub(super) fn background(ui: &Ui, p: &Palette) {
     let r = ui.max_rect();
     if !r.is_positive() { return; }
-    const X: u32 = 96;
-    const Y: u32 = 60;
+    const X: u32 = 144;
+    const Y: u32 = 90;
     let mut mesh = Mesh::default();
     for row in 0..=Y {
         let y = row as f32 / Y as f32;
@@ -72,12 +72,23 @@ pub(super) fn surface(p: &Palette, screen: Rect, rect: Rect, radius: f32, active
     if !rect.is_positive() { return Shape::Noop; }
     let radius = radius.min(rect.width()*0.5).min(rect.height()*0.5);
     let x_count = (rect.width()/10.0).ceil().clamp(8.0,64.0) as u32;
-    let y_count = (rect.height()/8.0).ceil().clamp(6.0,48.0) as u32;
+    let middle_rows = ((rect.height()-2.0*radius)/10.0).ceil().clamp(1.0,48.0) as u32;
+    let corner_rows = 8;
+    let y_count = middle_rows + 2*corner_rows;
     let mut mesh = Mesh::default();
     let dark = p.ink.r() > 200;
     for row in 0..=y_count {
-        let v = row as f32/y_count as f32;
-        let y = rect.top()+v*rect.height();
+        let offset = if row <= corner_rows {
+            let angle = (row as f32/corner_rows as f32)*std::f32::consts::FRAC_PI_2;
+            radius*(1.0-angle.cos())
+        } else if row >= corner_rows+middle_rows {
+            let angle = ((y_count-row) as f32/corner_rows as f32)*std::f32::consts::FRAC_PI_2;
+            rect.height()-radius*(1.0-angle.cos())
+        } else {
+            radius+(rect.height()-2.0*radius)*(row-corner_rows) as f32/middle_rows as f32
+        };
+        let v = offset/rect.height();
+        let y = rect.top()+offset;
         let dy = (radius - (y-rect.top()).min(rect.bottom()-y)).max(0.0);
         let inset = radius - (radius*radius-dy*dy).max(0.0).sqrt();
         for col in 0..=x_count {
@@ -97,9 +108,9 @@ pub(super) fn surface(p: &Palette, screen: Rect, rect: Rect, radius: f32, active
             for offset in [Vec2::new(12.0,0.0),Vec2::new(-12.0,0.0),Vec2::new(0.0,12.0),Vec2::new(0.0,-12.0)] {
                 color = mix(color,sample(p,screen,source+offset),0.20);
             }
-            color = mix(color,p.glass,if active {0.72} else {0.66});
+            color = mix(color,p.glass,if active {0.58} else {0.48});
             let light = if dark {Color32::from_rgb(165,176,190)} else {Color32::WHITE};
-            color = mix(color,light,0.19*(1.0-v).powi(3)+0.20*edge);
+            color = mix(color,light,0.10*(1.0-v).powi(3)+0.10*edge);
             if active { color = mix(color,p.accent,0.10*bell(u-0.23,0.24)*edge); }
             mesh.colored_vertex(pos,color);
         }
