@@ -1,0 +1,28 @@
+[package]
+name = "luminary-android"
+version = "0.1.0-alpha.1"
+edition = "2024"
+publish = false
+
+[lib]
+name = "main"
+crate-type = ["cdylib"]
+
+[features]
+smoke-test = []
+
+[dependencies]
+servo = { version = "=0.8.0", default-features = false, features = ["bundled", "js_jit", "webgl", "subtlecrypto"] }
+egui = "=0.34.3"
+egui_glow = { version = "=0.34.3", features = ["winit"] }
+winit = { version = "=0.30.13", default-features = false, features = ["rwh_06", "android-game-activity"] }
+euclid = "0.22"
+rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "std", "tls12"] }
+url = "2.5"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+log = "0.4"
+android_logger = "0.15"
+
+[profile.release]
+debug = 0

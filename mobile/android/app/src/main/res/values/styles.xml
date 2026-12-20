@@ -1,0 +1,9 @@
+<resources>
+    <style name="LuminaryTheme" parent="Theme.AppCompat.Light.NoActionBar">
+        <item name="android:windowBackground">#EFF6F5</item>
+        <item name="android:statusBarColor">#EFF6F5</item>
+        <item name="android:navigationBarColor">#EFF6F5</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+    </style>
+</resources>
