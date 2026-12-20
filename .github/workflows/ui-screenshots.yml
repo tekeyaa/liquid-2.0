@@ -27,7 +27,7 @@ jobs:
       - name: Install Servo and display dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential clang libclang-dev llvm-dev cmake pkg-config python3 m4 gperf libssl-dev libgl1-mesa-dev libegl-dev libgles2-mesa-dev libfreetype6-dev libfontconfig1-dev libharfbuzz-dev libx11-dev libxi-dev libxmu-dev libxrandr-dev libxcursor-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libwayland-dev libdbus-1-dev libudev-dev libunwind-dev liblzma-dev xvfb xauth xdotool imagemagick libgl1-mesa-dri
+          sudo apt-get install -y build-essential clang libclang-dev llvm-dev cmake pkg-config python3 m4 gperf libssl-dev libgl1-mesa-dev libegl-dev libgles2-mesa-dev libfreetype6-dev libfontconfig1-dev libharfbuzz-dev libx11-dev libxi-dev libxmu-dev libxrandr-dev libxcursor-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libdbus-1-dev libudev-dev libunwind-dev liblzma-dev xvfb xauth xdotool imagemagick libgl1-mesa-dri
       - name: Build native browser
         run: cargo build --bin liquid
       - name: Capture actual application windows
@@ -68,13 +68,13 @@ jobs:
               if [ -n "$wid" ]; then break; fi
               sleep 1
             done
-            if [ -z "$wid" ]; then kill "$pid" || true; return 1; fi
+            if [ -z "$wid" ]; then cat "out/ui-preview/$name.log"; kill "$pid" || true; return 1; fi
             xdotool windowsize "$wid" 1280 800
             xdotool windowmove "$wid" 0 0
             xdotool windowfocus "$wid"
             xdotool mousemove 1279 799
             sleep 12
-            kill -0 "$pid"
+            kill -0 "$pid" || { cat "out/ui-preview/$name.log"; return 1; }
             import -window "$wid" "out/ui-preview/$name.png"
             kill "$pid"
             wait "$pid" || true
