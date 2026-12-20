@@ -25,6 +25,7 @@ jobs:
     env:
       CARGO_TERM_COLOR: always
       CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
       CARGO_PROFILE_RELEASE_DEBUG: "0"
       CARGO_PROFILE_RELEASE_LTO: "false"
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
@@ -71,6 +72,16 @@ jobs:
           "CXX=clang-cl.exe" >> $env:GITHUB_ENV
           "LD=lld-link.exe" >> $env:GITHUB_ENV
 
+      - name: Resolve Cargo dependencies
+        run: cargo generate-lockfile
+      - name: Restore Rust and Servo dependency cache
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          shared-key: windows-2022-msvc-release-official-updates-v1
+          cache-bin: "false"
+          cache-workspace-crates: "false"
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
       - name: Read version from Cargo
         id: version
         shell: pwsh
@@ -84,13 +95,13 @@ jobs:
       - name: Build Windows x64 portable EXE
         shell: pwsh
         run: |
-          cargo build --release --target x86_64-pc-windows-msvc --features official-updates --bin liquid
+          cargo build --locked --release --target x86_64-pc-windows-msvc --features official-updates --bin liquid
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Run Rust tests
         shell: pwsh
         run: |
-          cargo test --release --target x86_64-pc-windows-msvc --features official-updates --bin liquid
+          cargo test --locked --release --target x86_64-pc-windows-msvc --features official-updates --bin liquid
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Verify executable and prepare assets

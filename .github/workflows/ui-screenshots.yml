@@ -7,6 +7,7 @@ on:
     paths:
       - "src/**"
       - "Cargo.toml"
+      - "Cargo.lock"
       - "rust-toolchain.toml"
       - ".github/workflows/ui-screenshots.yml"
 
@@ -24,12 +25,24 @@ jobs:
       CARGO_INCREMENTAL: "0"
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Install Servo and display dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential clang libclang-dev llvm-dev cmake pkg-config python3 m4 gperf libssl-dev libgl1-mesa-dev libegl-dev libgles2-mesa-dev libfreetype6-dev libfontconfig1-dev libharfbuzz-dev libx11-dev libxi-dev libxmu-dev libxrandr-dev libxcursor-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libdbus-1-dev libudev-dev libunwind-dev liblzma-dev xvfb xauth xdotool imagemagick libgl1-mesa-dri
+      - name: Resolve Cargo dependencies
+        run: cargo generate-lockfile
+      - name: Restore Rust and Servo dependency cache
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          shared-key: ubuntu-2404-dev-servo-v1
+          cache-bin: "false"
+          cache-workspace-crates: "false"
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: "true"
       - name: Build native browser
-        run: cargo build --bin liquid
+        run: cargo build --locked --bin liquid
       - name: Capture actual application windows
         shell: bash
         run: |
