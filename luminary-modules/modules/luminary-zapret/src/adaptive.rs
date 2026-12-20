@@ -22,7 +22,12 @@ fn client_builder() -> ClientBuilder {
         .user_agent("Luminary-Zapret-Adaptive/0.1")
 }
 
-async fn sample(client: &Client, url: &str, route: Route, tunnel: Option<&ProbeTunnel>) -> Observation {
+async fn sample(
+    client: &Client,
+    url: &str,
+    route: Route,
+    tunnel: Option<&ProbeTunnel>,
+) -> Observation {
     let before = tunnel.map(ProbeTunnel::counters);
     let start = Instant::now();
     let status = client
