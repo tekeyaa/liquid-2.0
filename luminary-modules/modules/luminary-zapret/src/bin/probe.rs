@@ -1,5 +1,8 @@
 //! Command-line HTTPS diagnostic. It does not configure the system proxy.
 
+#[path = "probe/adaptive.rs"]
+mod adaptive;
+
 use luminary_zapret::transport::ProbeTunnel;
 use reqwest::{redirect::Policy, Client, ClientBuilder};
 use std::time::{Duration, Instant};
@@ -45,7 +48,11 @@ async fn main() {
     println!("Luminary Zapret - experimental HTTPS diagnostic");
     println!("Certificate verification remains enabled.");
     println!("Results are HTTP response headers, NOT video playback or full site availability.\n");
-    let result = run().await;
+    let result = if std::env::args().any(|arg| arg == "--adaptive") {
+        adaptive::run().await
+    } else {
+        run().await
+    };
     if result.is_err() {
         eprintln!("Could not initialize or stop the diagnostic.");
     }

@@ -19,7 +19,28 @@ use tokio::time::timeout;
 const HEADER_LIMIT: usize = 8192;
 const CONNECTION_LIMIT: usize = 8;
 const AUTH_USER: &str = "luminary";
-const ALLOWED: &[&str] = &["example.com", "www.youtube.com", "www.instagram.com"];
+const ALLOWED: &[&str] = &[
+    "example.com",
+    "www.youtube.com",
+    "www.instagram.com",
+    "discord.com",
+];
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TlsProfile {
+    #[default]
+    Early,
+    Midpoint,
+}
+
+impl TlsProfile {
+    fn split(self, record_len: usize) -> usize {
+        match self {
+            Self::Early => 8,
+            Self::Midpoint => record_len.saturating_sub(5) / 2,
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Counters {
@@ -44,6 +65,10 @@ pub struct ProbeTunnel {
 impl ProbeTunnel {
     /// Start a temporary loopback-only listener, with random credentials.
     pub async fn start() -> io::Result<Self> {
+        Self::start_with_profile(TlsProfile::Early).await
+    }
+
+    pub async fn start_with_profile(profile: TlsProfile) -> io::Result<Self> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
         let address = listener.local_addr()?;
         let mut entropy = [0u8; 32];
@@ -56,7 +81,13 @@ impl ProbeTunnel {
         );
         let (stop, stop_rx) = oneshot::channel();
         let counters = Arc::new(SharedCounters::default());
-        let worker = tokio::spawn(run(listener, stop_rx, auth, Arc::clone(&counters)));
+        let worker = tokio::spawn(run(
+            listener,
+            stop_rx,
+            auth,
+            Arc::clone(&counters),
+            profile,
+        ));
         Ok(Self {
             address,
             password,
@@ -108,6 +139,7 @@ async fn run(
     mut stop: oneshot::Receiver<()>,
     auth: String,
     counters: Arc<SharedCounters>,
+    profile: TlsProfile,
 ) {
     let mut tasks = JoinSet::new();
     loop {
@@ -121,7 +153,7 @@ async fn run(
                         let auth = auth.clone();
                         let counters = Arc::clone(&counters);
                         tasks.spawn(async move {
-                            let _ = timeout(Duration::from_secs(30), serve(socket, &auth, &counters)).await;
+                            let _ = timeout(Duration::from_secs(30), serve(socket, &auth, &counters, profile)).await;
                         });
                     }
                     Ok(_) => {}
@@ -255,7 +287,12 @@ async fn connect_public(host: &str) -> io::Result<TcpStream> {
     Err(invalid("no supported public destination reachable"))
 }
 
-async fn serve(mut client: TcpStream, auth: &str, counters: &SharedCounters) -> io::Result<()> {
+async fn serve(
+    mut client: TcpStream,
+    auth: &str,
+    counters: &SharedCounters,
+    profile: TlsProfile,
+) -> io::Result<()> {
     let header = timeout(Duration::from_secs(3), read_header(&mut client))
         .await
         .map_err(|_| invalid("CONNECT timeout"))??;
@@ -283,7 +320,7 @@ async fn serve(mut client: TcpStream, auth: &str, counters: &SharedCounters) -> 
     client
         .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
         .await?;
-    forward_initial_tls(&mut client, &mut upstream, counters).await?;
+    forward_initial_tls(&mut client, &mut upstream, counters, profile).await?;
     tokio::io::copy_bidirectional(&mut client, &mut upstream).await?;
     Ok(())
 }
@@ -292,6 +329,7 @@ async fn forward_initial_tls<R, W>(
     client: &mut R,
     upstream: &mut W,
     counters: &SharedCounters,
+    profile: TlsProfile,
 ) -> io::Result<()>
 where
     R: AsyncRead + Unpin,
@@ -305,7 +343,7 @@ where
         Outcome::NeedMore(required) if required <= MAX_INITIAL_RECORD => {
             prefix.resize(required, 0);
             client.read_exact(&mut prefix[5..]).await?;
-            fragment_initial_client_hello(&prefix, 8)
+            fragment_initial_client_hello(&prefix, profile.split(prefix.len()))
         }
         result => result,
     };
@@ -341,6 +379,12 @@ mod tests {
     }
 
     #[test]
+    fn profiles_produce_distinct_valid_offsets() {
+        assert_eq!(TlsProfile::Early.split(101), 8);
+        assert_eq!(TlsProfile::Midpoint.split(101), 48);
+    }
+
+    #[test]
     fn rejects_special_purpose_addresses() {
         for addr in [
             "127.0.0.1",
@@ -371,7 +415,12 @@ mod tests {
         client_writer.write_all(&original).await.unwrap();
         client_writer.write_all(&tail).await.unwrap();
         let counters = SharedCounters::default();
-        forward_initial_tls(&mut client_reader, &mut upstream_writer, &counters)
+        forward_initial_tls(
+            &mut client_reader,
+            &mut upstream_writer,
+            &counters,
+            TlsProfile::Early,
+        )
             .await
             .unwrap();
         let mut forwarded = vec![0; original.len() + 5];

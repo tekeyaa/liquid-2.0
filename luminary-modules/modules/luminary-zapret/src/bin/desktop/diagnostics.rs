@@ -5,9 +5,10 @@ use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 use tokio::sync::oneshot;
 
-pub const SITES: [(&str, &str); 3] = [
+pub const SITES: [(&str, &str); 4] = [
     ("YouTube", "https://www.youtube.com/"),
     ("Instagram", "https://www.instagram.com/"),
+    ("Discord", "https://discord.com/api/v10/gateway"),
     ("Example.com", "https://example.com/"),
 ];
 

@@ -57,7 +57,6 @@ jobs:
                 cat "screenshots/$name.log"
                 exit 1
               fi
-              xwininfo -root -tree
               import -window root "screenshots/$name.png"
               kill "$pid" || true
               wait "$pid" || true

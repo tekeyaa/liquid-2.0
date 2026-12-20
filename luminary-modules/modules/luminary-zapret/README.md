@@ -101,3 +101,20 @@ production browser adapter and does not change Windows network settings.
 
     cargo test -p luminary-zapret --features probe
     cargo build --release -p luminary-zapret --features probe --bin luminary-zapret-probe
+
+## Adaptive diagnostic
+
+`luminary-zapret-probe --adaptive` checks four public service endpoints with
+two independent HTTPS trials for each of three routes (direct, early TLS
+record split, midpoint TLS record split). The diagnostic keeps a healthy
+direct route and only proposes a local candidate if both probes receive a
+2xx/3xx response and the transformation was actually applied. A candidate
+is not automatically installed or selected in the browser; redirects and
+HTTP responses do not prove full service availability. Discord is tested
+at its public gateway discovery API, not on voice or chat. Telegram requires
+a separate MTProto/WebSocket adapter, not merely another TLS profile.
+
+The probes run concurrently per trial; the elapsed values are diagnostic
+samples, not a controlled throughput benchmark. No public remote relay,
+system routing change, certificate substitution or account credentials are
+involved. The desktop diagnostic includes Discord alongside the other sites.
