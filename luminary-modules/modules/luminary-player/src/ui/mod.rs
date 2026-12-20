@@ -8,7 +8,7 @@ use luminary_player::{
 };
 use std::{path::{Path, PathBuf}, sync::mpsc::{self, Receiver}, time::Duration};
 
-pub fn run() -> eframe::Result<()> {
+pub fn run(managed: bool) -> eframe::Result<()> {
     let logo = image::load_from_memory(include_bytes!("../../assets/logo-star.png")).ok().map(|img| img.to_rgba8());
     let icon = logo.as_ref().map(|img| std::sync::Arc::new(egui::IconData {
         rgba: img.as_raw().clone(), width: img.width(), height: img.height(),
@@ -23,7 +23,7 @@ pub fn run() -> eframe::Result<()> {
             let size = [img.width() as usize, img.height() as usize];
             cc.egui_ctx.load_texture("luminary-original", egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw()), egui::TextureOptions::LINEAR)
         });
-        Ok(Box::new(Player::new(texture)))
+        Ok(Box::new(Player::new(texture, managed)))
     }))
 }
 
@@ -40,19 +40,48 @@ struct Player {
     fullscreen: bool,
     queue_open: bool,
     notice: Option<String>,
+    managed_pending: bool,
+    host_exit: Option<Receiver<()>>,
 }
 
 impl Player {
-    fn new(logo: Option<egui::TextureHandle>) -> Self {
+    fn new(logo: Option<egui::TextureHandle>, managed: bool) -> Self {
+        let host_exit = if managed {
+            let (tx, rx) = mpsc::channel();
+            std::thread::spawn(move || {
+                use std::io::Read;
+                let _ = std::io::stdin().read(&mut [0u8; 1]);
+                let _ = tx.send(());
+            });
+            Some(rx)
+        } else { None };
         Self { port: None, host: None, host_error: None, queue: Queue::default(), state: PlayerState::default(),
-            logo, picker: None, seek_draft: None, volume_draft: None, fullscreen: false, queue_open: false, notice: None }
+            logo, picker: None, seek_draft: None, volume_draft: None, fullscreen: false, queue_open: false, notice: None, managed_pending: managed, host_exit }
     }
     fn initialize(&mut self, frame: &eframe::Frame) {
         if self.host.is_some() || self.host_error.is_some() { return; }
         match host::VideoHost::new(frame) {
-            Ok(host) => { self.port = Some(MpvPort::spawn(host.id())); self.host = Some(host); }
-            Err(e) => self.host_error = Some(format!("Ошибка видеоокна: {e}")),
+            Ok(host) => {
+                self.port = Some(MpvPort::spawn(host.id()));
+                self.host = Some(host);
+                if self.managed_pending {
+                    self.send(Action::Prepare);
+                    if self.notice.is_some() { self.report_ready(false); }
+                }
+            }
+            Err(e) => {
+                self.host_error = Some(format!("Ошибка видеоокна: {e}"));
+                self.report_ready(false);
+            }
         }
+    }
+    fn report_ready(&mut self, ready: bool) {
+        if !self.managed_pending { return; }
+        self.managed_pending = false;
+        use std::io::Write;
+        let mut out = std::io::stdout().lock();
+        let _ = out.write_all(&[if ready { b'R' } else { b'E' }]);
+        let _ = out.flush();
     }
     fn send(&mut self, action: Action) {
         let result = if let Some(port) = self.port.as_mut() { port.send(self.state.session, action) }
@@ -89,7 +118,7 @@ impl Player {
         }
     }
     fn pick(&mut self) {
-        if self.picker.is_some() { return; }
+        if self.picker.is_some() || self.managed_pending { return; }
         let (tx, rx) = mpsc::channel();
         self.picker = Some(rx);
         std::thread::spawn(move || {
@@ -108,6 +137,20 @@ impl Player {
             }
         }
         for event in events {
+            if self.managed_pending {
+                match &event.update {
+                    Update::Ready if event.session == self.state.session => {
+                        self.report_ready(true);
+                        continue;
+                    }
+                    Update::Failed(e) if event.session == self.state.session => {
+                        self.notice = Some(e.clone());
+                        self.report_ready(false);
+                        continue;
+                    }
+                    _ => {}
+                }
+            }
             let ended = matches!(event.update, Update::Ended);
             if self.state.apply(event) {
                 if ended {
@@ -248,6 +291,11 @@ impl Player {
 
 impl eframe::App for Player {
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        if self.host_exit.as_ref().is_some_and(|rx| rx.try_recv().is_ok()) {
+            self.stop();
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            return;
+        }
         self.initialize(frame);
         self.poll();
         self.keyboard(ctx);
@@ -290,6 +338,7 @@ impl eframe::App for Player {
                 if let Some(host) = self.host.as_mut() { host.place(rect, ctx.pixels_per_point(), show_video); }
                 if !show_video {
                     let message = match &self.state.phase {
+                        Phase::Idle if self.managed_pending => "Запуск медиадвижка…",
                         Phase::Loading => "Открытие файла…",
                         Phase::Error(_) => "Не удалось воспроизвести",
                         Phase::Ended => "Воспроизведение завершено",
@@ -305,7 +354,7 @@ impl eframe::App for Player {
                 }
             });
         });
-        if self.state.active() || matches!(self.state.phase, Phase::Loading) || self.picker.is_some() {
+        if self.state.active() || matches!(self.state.phase, Phase::Loading) || self.picker.is_some() || self.host_exit.is_some() {
             ctx.request_repaint_after(Duration::from_millis(100));
         }
     }

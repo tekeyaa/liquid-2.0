@@ -4,7 +4,7 @@ use serde_json::{json, Value};
 use std::{
     fs::{File, OpenOptions},
     io::{BufRead, BufReader, Write},
-    os::windows::{io::AsRawHandle, process::CommandExt},
+    os::windows::{io::{AsRawHandle, FromRawHandle, OwnedHandle}, process::CommandExt},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{mpsc::{self, Receiver, SyncSender, Sender, TryRecvError}, Arc, atomic::{AtomicU64, Ordering}},
@@ -12,7 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 use windows_sys::Win32::{
-    Foundation::{CloseHandle, HANDLE},
+    Foundation::HANDLE,
     System::JobObjects::{AssignProcessToJobObject, CreateJobObjectW, SetInformationJobObject,
         JobObjectExtendedLimitInformation, JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE},
 };
@@ -35,7 +35,7 @@ impl MpvPort {
 }
 impl PlaybackPort for MpvPort {
     fn send(&mut self, session: SessionId, action: Action) -> Result<(), String> {
-        if matches!(&action, Action::Open { .. } | Action::Stop) { self.latest.store(session, Ordering::Release); }
+        if matches!(&action, Action::Prepare | Action::Open { .. } | Action::Stop) { self.latest.store(session, Ordering::Release); }
         self.tx.try_send(Request::Command(session, action)).map_err(|e| format!("Команда не принята: {e}"))
     }
     fn poll(&mut self) -> Option<Event> { self.rx.try_recv().ok() }
@@ -44,13 +44,13 @@ impl Drop for MpvPort {
     fn drop(&mut self) { let _ = self.tx.try_send(Request::Shutdown); }
 }
 
-struct Job(HANDLE);
+pub(crate) struct Job(OwnedHandle);
 impl Job {
-    fn new() -> Result<Self, String> {
+    pub(crate) fn new() -> Result<Self, String> {
         unsafe {
             let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
             if job.is_null() { return Err(std::io::Error::last_os_error().to_string()); }
-            let guard = Self(job);
+            let guard = Self(OwnedHandle::from_raw_handle(job));
             let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
             limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
             if SetInformationJobObject(job, JobObjectExtendedLimitInformation,
@@ -60,13 +60,13 @@ impl Job {
             Ok(guard)
         }
     }
-    fn assign(&self, child: &Child) -> Result<(), String> {
-        if unsafe { AssignProcessToJobObject(self.0, child.as_raw_handle() as HANDLE) } == 0 {
+    pub(crate) fn assign(&self, child: &Child) -> Result<(), String> {
+        if unsafe { AssignProcessToJobObject(self.0.as_raw_handle() as HANDLE, child.as_raw_handle() as HANDLE) } == 0 {
             Err(std::io::Error::last_os_error().to_string())
         } else { Ok(()) }
     }
 }
-impl Drop for Job { fn drop(&mut self) { unsafe { CloseHandle(self.0); } } }
+
 
 struct Running {
     child: Child,
@@ -118,8 +118,8 @@ fn local_path(path: &Path) -> Result<String, String> {
     }
     Ok(plain.to_owned())
 }
-fn launch(hwnd: usize, session: SessionId, path: PathBuf, volume: f64, muted: bool, repeat: bool, latest: &AtomicU64) -> Result<Running, String> {
-    let file = local_path(&path)?;
+fn launch(hwnd: usize, session: SessionId, path: Option<PathBuf>, volume: f64, muted: bool, repeat: bool, latest: &AtomicU64) -> Result<Running, String> {
+    let file = path.as_deref().map(local_path).transpose()?;
     if latest.load(Ordering::Acquire) != session { return Err("Открытие отменено".into()); }
     let exe = executable()?;
     let pipe = format!(r"\\.\pipe\luminary-player-{}", uuid::Uuid::new_v4());
@@ -146,8 +146,12 @@ fn launch(hwnd: usize, session: SessionId, path: PathBuf, volume: f64, muted: bo
         json!({"command":["set_property","volume",volume]}),
         json!({"command":["set_property","mute",muted]}),
         json!({"command":["set_property","loop-file",if repeat {"inf"} else {"no"}]}),
-        json!({"command":["loadfile",file,"replace"],"request_id":1}),
     ]);
+    if let Some(file) = file {
+        pending.push(json!({"command":["loadfile",file,"replace"],"request_id":1}));
+    } else {
+        pending.push(json!({"command":["get_property","mpv-version"],"request_id":99}));
+    }
     Ok(Running { child, _job: job, session, pipe, writer: None, started: Instant::now(), pending, loaded: false })
 }
 fn write_json(writer: &mut File, v: &Value) -> Result<(), String> {
@@ -189,6 +193,12 @@ fn read_events(reader: File, session: SessionId, tx: Sender<Event>, life: Sender
                 Some("paused-for-cache") => data.as_bool().map(Update::Buffering),
                 _ => None,
             },
+            _ if value["request_id"].as_i64() == Some(99) => {
+                if value["error"].as_str() == Some("success") && data.as_str().is_some_and(|v| !v.is_empty()) {
+                    let _ = life.send((session, true));
+                    Some(Update::Ready)
+                } else { Some(Update::Failed("Движок не подтвердил готовность IPC".into())) }
+            }
             _ if value["error"].as_str().is_some_and(|e| e != "success") => {
                 let message = format!("mpv: {}", value["error"].as_str().unwrap_or("ошибка"));
                 if value["request_id"].as_i64() == Some(1) { Some(Update::Failed(message)) } else { Some(Update::Warning(message)) }
@@ -211,10 +221,18 @@ fn supervise(hwnd: usize, requests: Receiver<Request>, events: Sender<Event>, la
         if running.as_ref().is_some_and(|r| r.session != latest.load(Ordering::Acquire)) { drop(running.take()); }
         match requests.recv_timeout(Duration::from_millis(30)) {
             Ok(Request::Shutdown) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            Ok(Request::Command(session, Action::Prepare)) => {
+                if session != latest.load(Ordering::Acquire) { continue; }
+                drop(running.take());
+                match launch(hwnd, session, None, 70., false, false, &latest) {
+                    Ok(r) => running = Some(r),
+                    Err(e) => send_event(&events, session, Update::Failed(e)),
+                }
+            }
             Ok(Request::Command(session, Action::Open { path, volume, muted, repeat })) => {
                 if session != latest.load(Ordering::Acquire) { continue; }
                 drop(running.take());
-                match launch(hwnd, session, path, volume, muted, repeat, &latest) {
+                match launch(hwnd, session, Some(path), volume, muted, repeat, &latest) {
                     Ok(r) => running = Some(r),
                     Err(e) => send_event(&events, session, Update::Failed(e)),
                 }

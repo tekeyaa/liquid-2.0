@@ -1,0 +1,22 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/luminary-module-api",
+    "crates/luminary-module-host",
+    "modules/luminary-vpn",
+    "modules/luminary-player",
+    "modules/luminary-zapret",
+    "examples/module-demo",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.75"
+
+[workspace.dependencies]
+luminary-module-api = { path = "crates/luminary-module-api" }
+luminary-module-host = { path = "crates/luminary-module-host" }
+luminary-vpn = { path = "modules/luminary-vpn" }
+luminary-player = { path = "modules/luminary-player" }
+luminary-zapret = { path = "modules/luminary-zapret" }

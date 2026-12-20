@@ -17,6 +17,8 @@ pub enum Phase {
 
 #[derive(Clone, Debug)]
 pub enum Action {
+    /// Start an idle decoder and verify its IPC interface.
+    Prepare,
     Open { path: PathBuf, volume: f64, muted: bool, repeat: bool },
     Stop,
     Pause(bool),
@@ -28,6 +30,7 @@ pub enum Action {
 
 #[derive(Clone, Debug)]
 pub enum Update {
+    Ready,
     Loaded,
     Paused(bool),
     Position(f64),

@@ -5,7 +5,7 @@ mod ui;
 
 #[cfg(windows)]
 fn main() -> eframe::Result<()> {
-    ui::run()
+    ui::run(std::env::args_os().any(|a| a == "--sdk-managed"))
 }
 #[cfg(not(windows))]
 fn main() {

@@ -13,6 +13,9 @@ path = "src/lib.rs"
 name = "luminary-player"
 path = "src/main.rs"
 
+[dependencies]
+luminary-module-api.workspace = true
+
 [target.'cfg(windows)'.dependencies]
 eframe = { version = "=0.31.1", default-features = false, features = ["glow", "default_fonts"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
@@ -21,3 +24,6 @@ rfd = "0.15"
 serde_json = "1"
 uuid = { version = "1", features = ["v4"] }
 windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_System_Threading", "Win32_System_JobObjects", "Win32_Security"] }
+
+[dev-dependencies]
+luminary-module-host.workspace = true
