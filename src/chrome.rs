@@ -10,7 +10,7 @@ use crate::{address::HOME, engine::Tab, profile::Profile};
 pub enum Shelf { History, Bookmarks }
 
 pub enum Command {
-    NewTab, Close(usize), Select(usize), Go(String), Back, Forward, Reload,
+    NewTab, NewWindow, BeginDrag(usize), Detach(usize), Close(usize), Select(usize), Go(String), Back, Forward, Reload,
     Bookmark, Home, ClearHistory, RemoveBookmark(String), Shelf(Shelf), RestartToUpdate,
 }
 
@@ -249,8 +249,16 @@ impl Chrome {
                                     .inner_margin(egui::Margin::symmetric(5,1)).show(ui, |ui| {
                                         ui.horizontal(|ui| {
                                             let label = RichText::new(tab_caption(tab)).size(13.0).color(if active { p.ink } else { p.muted });
-                                            if ui.add(egui::Button::new(label).frame(false).min_size(Vec2::new(78.0,26.0)))
-                                                .on_hover_text(tab.label()).clicked() { commands.push(Command::Select(i)); }
+                                            let tab_response = ui.add(egui::Button::new(label).frame(false)
+                                                .sense(egui::Sense::click_and_drag()).min_size(Vec2::new(78.0,26.0)))
+                                                .on_hover_text(tab.label());
+                                            if tab_response.clicked() { commands.push(Command::Select(i)); }
+                                            if tab_response.drag_started() { commands.push(Command::BeginDrag(i)); }
+                                            tab_response.context_menu(|ui| {
+                                                if ui.button("Move to new window").clicked() {
+                                                    commands.push(Command::Detach(i)); ui.close();
+                                                }
+                                            });
                                             if icon(ui,&p,Glyph::Close,"Close tab",true,false,24.0) { commands.push(Command::Close(i)); }
                                         });
                                     });
@@ -259,7 +267,7 @@ impl Chrome {
                     });
                 });
                 ui.add_space(4.0);
-                ui.horizontal(|ui| {
+                ui.allocate_ui_with_layout(Vec2::new(ui.available_width(),46.0),egui::Layout::left_to_right(egui::Align::Center),|ui| {
                     let nav = glass(&p,false,24,egui::Margin::symmetric(5,3)).show(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 2.0;
@@ -311,6 +319,7 @@ impl Chrome {
                     glass(&p,false,16,egui::Margin::symmetric(9,5)).show(ui, |ui| {
                         ui.horizontal_wrapped(|ui| {
                             if icon(ui,&p,Glyph::Home,"Home",true,false,30.0) { commands.push(Command::Home); self.menu_open=false; }
+                            if ui.button("New window · Ctrl+N").clicked() { commands.push(Command::NewWindow); self.menu_open=false; }
                             if ui.selectable_label(self.shelf == Some(Shelf::Bookmarks),"Bookmarks").clicked() { commands.push(Command::Shelf(Shelf::Bookmarks)); self.menu_open=false; }
                             if ui.selectable_label(self.shelf == Some(Shelf::History),"History").clicked() { commands.push(Command::Shelf(Shelf::History)); self.menu_open=false; }
                             if ui.button(if self.dark { "Light appearance" } else { "Dark appearance" }).clicked() {

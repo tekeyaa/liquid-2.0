@@ -24,6 +24,11 @@ pub enum EngineEvent {
     Crash(WebViewId, String),
     Closed(WebViewId),
 }
+impl EngineEvent {
+    pub fn id(&self) -> WebViewId {
+        match self { Self::Frame(id) | Self::Url(id,_) | Self::Title(id,_) | Self::Crash(id,_) | Self::Closed(id) => *id }
+    }
+}
 pub type Events = Rc<RefCell<Vec<EngineEvent>>>;
 
 pub struct Delegate {
@@ -53,7 +58,7 @@ impl WebViewDelegate for Delegate {
     fn request_navigation(&self, _view: WebView, request: NavigationRequest) {
         // This is also called for inner frames; data/blob/about are needed by
         // real pages. File URLs and external OS protocol handlers are disallowed.
-        if matches!(request.url.scheme(), "http" | "https" | "about" | "data" | "blob") {
+        if crate::address::is_http(&request.url) || request.url.as_str() == HOME || matches!(request.url.scheme(), "data" | "blob") {
             request.allow();
         } else {
             request.deny();
@@ -84,7 +89,7 @@ impl Tab {
 
     pub fn label(&self) -> String {
         if self.url.as_str() == HOME { "New tab".into() }
-        else if !self.title.is_empty() { self.title.clone() }
+        else if !self.title.is_empty() { self.title.chars().take(512).collect() }
         else { self.url.host_str().unwrap_or(self.url.scheme()).to_owned() }
     }
 }

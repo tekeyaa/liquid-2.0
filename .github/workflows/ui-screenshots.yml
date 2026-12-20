@@ -30,7 +30,7 @@ jobs:
       - name: Install Servo and display dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential clang libclang-dev llvm-dev cmake pkg-config python3 m4 gperf libssl-dev libgl1-mesa-dev libegl-dev libgles2-mesa-dev libfreetype6-dev libfontconfig1-dev libharfbuzz-dev libx11-dev libxi-dev libxmu-dev libxrandr-dev libxcursor-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libdbus-1-dev libudev-dev libunwind-dev liblzma-dev xvfb xauth xdotool imagemagick libgl1-mesa-dri
+          sudo apt-get install -y build-essential clang libclang-dev llvm-dev cmake pkg-config python3 m4 gperf libssl-dev libgl1-mesa-dev libegl-dev libgles2-mesa-dev libfreetype6-dev libfontconfig1-dev libharfbuzz-dev libx11-dev libxi-dev libxmu-dev libxrandr-dev libxcursor-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libdbus-1-dev libudev-dev libunwind-dev liblzma-dev xvfb xauth xdotool imagemagick libgl1-mesa-dri openbox
       - name: Resolve Cargo dependencies
         run: cargo generate-lockfile
       - name: Restore Rust and Servo dependency cache
@@ -60,6 +60,7 @@ jobs:
           <main><h1>Rendered by Servo.</h1><p>This local demo page is displayed by the browser engine. The UI above is rendered natively in Rust.</p><a href="/?next">Follow a link</a></main>
           </html>
           HTML
+          printf '%s\n' '<!doctype html><title>Second page</title><h1>Second page</h1>' > out/fixture/second.html
           python3 -m http.server 8765 --bind 127.0.0.1 --directory out/fixture > out/http.log 2>&1 &
           trap 'kill $! 2>/dev/null || true' EXIT
           xvfb-run -a -s "-screen 0 1280x800x24 +extension GLX" bash -e <<'BASH'
@@ -121,6 +122,89 @@ jobs:
           capture 01-light 0
           capture 02-dark 1
           capture 03-servo-page 0 http://127.0.0.1:8765/
+          # Use a window manager for genuine WM close events in the multi-window test.
+          openbox > out/ui-preview/05-window-manager.log 2>&1 &
+          sleep 1
+          # Verify real multiple-window lifecycle, single-instance relaunch and live tab transfer.
+          ./target/debug/liquid > out/ui-preview/05-windows.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          ids() { xdotool search --onlyvisible --pid "$pid" --name liquid 2>/dev/null || true; }
+          count_windows() { ids | awk 'NF{n++}END{print n+0}'; }
+          wait_count() {
+            local expected="$1"
+            for i in $(seq 1 60); do
+              kill -0 "$pid" || { cat out/ui-preview/05-windows.log; return 1; }
+              if [ "$(count_windows)" -eq "$expected" ]; then return 0; fi
+              sleep 1
+            done
+            echo "Expected $expected windows, got $(count_windows)"
+            cat out/ui-preview/05-windows.log
+            return 1
+          }
+          wait_name() {
+            local wid="$1" name="$2"
+            for i in $(seq 1 45); do
+              if xdotool getwindowname "$wid" | grep -q "$name"; then return 0; fi
+              sleep 1
+            done
+            echo "Expected window title $name"; return 1
+          }
+          navigate() {
+            local wid="$1" url="$2" name="$3"
+            xdotool windowfocus "$wid"
+            xdotool key --clearmodifiers ctrl+l
+            sleep 0.4
+            xdotool key --clearmodifiers ctrl+a
+            xdotool type --clearmodifiers --delay 15 "$url"
+            xdotool key --clearmodifiers Return
+            wait_name "$wid" "$name"
+          }
+          wait_count 1
+          first="$(ids | head -n1)"
+          xdotool windowsize "$first" 700 460
+          xdotool windowmove "$first" 0 0
+          navigate "$first" http://127.0.0.1:8765/ "Servo preview"
+          navigate "$first" http://127.0.0.1:8765/second.html "Second page"
+          xdotool key --clearmodifiers ctrl+n
+          wait_count 2
+          second="$(ids | grep -vx "$first" | head -n1)"
+          xdotool windowsize "$second" 700 460
+          xdotool windowmove "$second" 580 0
+          # The taskbar task launches the same --new-window entry point.
+          ./target/debug/liquid --new-window
+          wait_count 3
+          third="$(ids | grep -vx "$first" | grep -vx "$second" | head -n1)"
+          xdotool windowsize "$third" 700 460
+          xdotool windowmove "$third" 280 340
+          sleep 2
+          import -window root out/ui-preview/05-multi-window.png
+          # Close the third native window without terminating the other two.
+          xdotool windowfocus "$third"
+          xdotool key --clearmodifiers alt+F4
+          wait_count 2
+          xdotool windowfocus "$first"
+          xdotool key --clearmodifiers ctrl+t
+          wait_name "$first" "New tab"
+          # Drag the original (first) tab caption out to the unused desktop.
+          xdotool mousemove --window "$first" 150 29 mousedown 1
+          xdotool mousemove --window "$first" 200 30
+          sleep 0.7
+          xdotool mousemove 1260 780
+          sleep 0.7
+          xdotool mouseup 1
+          wait_count 3
+          moved="$(ids | grep -vx "$first" | grep -vx "$second" | head -n1)"
+          wait_name "$moved" "Second page"
+          xdotool windowfocus "$moved"
+          xdotool key --clearmodifiers alt+Left
+          wait_name "$moved" "Servo preview"
+          xdotool windowsize "$moved" 700 460
+          xdotool windowmove "$moved" 280 340
+          sleep 2
+          import -window root out/ui-preview/06-detached-tab.png
+          kill "$pid"
+          wait "$pid" || true
           BASH
       - uses: actions/upload-artifact@v4
         if: always()

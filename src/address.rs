@@ -5,10 +5,12 @@ pub const HOME: &str = "about:blank";
 
 pub fn is_http(url: &Url) -> bool {
     matches!(url.scheme(), "http" | "https") && url.host().is_some()
+        && url.username().is_empty() && url.password().is_none()
 }
 
 pub fn resolve(input: &str) -> Result<Url, &'static str> {
     let input = input.trim();
+    if input.len() > 8192 { return Err("Address is too long."); }
     if input.is_empty() {
         return Err("Enter an address or search query.");
     }
@@ -18,7 +20,7 @@ pub fn resolve(input: &str) -> Result<Url, &'static str> {
     let lower = input.to_ascii_lowercase();
     if lower.starts_with("http://") || lower.starts_with("https://") {
         let url = Url::parse(input).map_err(|_| "Invalid HTTP(S) address.")?;
-        return is_http(&url).then_some(url).ok_or("Invalid host.");
+        return is_http(&url).then_some(url).ok_or("Invalid host or embedded credentials.");
     }
     // Never interpret another explicit scheme as a website or execute it.
     if lower.contains("://")
@@ -35,6 +37,7 @@ pub fn resolve(input: &str) -> Result<Url, &'static str> {
         if is_http(&url) {
             return Ok(url);
         }
+        return Err("Invalid host or embedded credentials.");
     }
     let mut search = Url::parse("https://duckduckgo.com/").unwrap();
     search.query_pairs_mut().append_pair("q", input);
@@ -57,7 +60,7 @@ mod tests {
     }
     #[test]
     fn rejects_non_web_navigation() {
-        for unsafe_input in ["javascript:alert(1)", "file:///etc/passwd", "ftp://example.org", "data:text/html,test", ""] {
+        for unsafe_input in ["https://user:password@example.org/", "user:password@example.org", "javascript:alert(1)", "file:///etc/passwd", "ftp://example.org", "data:text/html,test", ""] {
             assert!(resolve(unsafe_input).is_err());
         }
     }
