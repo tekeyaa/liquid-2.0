@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use crate::upscale::{Source, RenderStats};
 
 #[cfg(windows)]
 pub mod mpv;
@@ -26,6 +27,8 @@ pub enum Action {
     Volume(f64),
     Mute(bool),
     Repeat(bool),
+    SetUpscale { enabled: bool, revision: u32 },
+    UpscaleStats { revision: u32 },
 }
 
 #[derive(Clone, Debug)]
@@ -41,6 +44,11 @@ pub enum Update {
     Ended,
     Failed(String),
     Warning(String),
+    VideoSource(Option<Source>),
+    VideoFps(Option<f64>),
+    UpscaleApplied { revision: u32, enabled: bool, ok: bool },
+    UpscaleStats { revision: u32, stats: Option<RenderStats> },
+    UpscaleSuspended { revision: u32, ok: bool },
 }
 
 #[derive(Clone, Debug)]

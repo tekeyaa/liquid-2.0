@@ -4,3 +4,5 @@ pub mod queue;
 
 mod sdk;
 pub use sdk::Backend;
+
+pub mod upscale;

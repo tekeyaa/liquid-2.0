@@ -1,5 +1,6 @@
 //! Windows mpv process adapter. IPC and file validation run off the UI thread.
 use super::{Action, Event, PlaybackPort, SessionId, Update};
+use crate::upscale::{RenderStats, Source, Size, MODEL_BYTES};
 use serde_json::{json, Value};
 use std::{
     fs::{File, OpenOptions},
@@ -13,6 +14,7 @@ use std::{
 };
 use windows_sys::Win32::{
     Foundation::HANDLE,
+    UI::WindowsAndMessaging::{GetAncestor, IsIconic, IsWindowVisible, GA_ROOT},
     System::JobObjects::{AssignProcessToJobObject, CreateJobObjectW, SetInformationJobObject,
         JobObjectExtendedLimitInformation, JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE},
 };
@@ -77,6 +79,8 @@ struct Running {
     started: Instant,
     pending: Vec<Value>,
     loaded: bool,
+    shader_dir: Option<tempfile::TempDir>,
+    upscale_revision: Option<u32>,
 }
 impl Drop for Running {
     fn drop(&mut self) {
@@ -128,7 +132,8 @@ fn launch(hwnd: usize, session: SessionId, path: Option<PathBuf>, volume: f64, m
         .args(["--no-config", "--idle=yes", "--force-window=yes", "--osc=no",
             "--input-default-bindings=no", "--input-vo-keyboard=no", "--load-scripts=no",
             "--ytdl=no", "--no-terminal", "--autoload-files=no", "--audio-display=no",
-            "--network-timeout=5", "--access-references=no", "--input-media-keys=no"])
+            "--network-timeout=5", "--access-references=no", "--input-media-keys=no",
+            "--vo=gpu-next,gpu", "--hwdec=auto-safe"])
         .arg(format!("--wid={}", hwnd as u32))
         .arg(format!("--input-ipc-server={pipe}"))
         .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
@@ -139,7 +144,7 @@ fn launch(hwnd: usize, session: SessionId, path: Option<PathBuf>, volume: f64, m
         return Err(format!("Не удалось изолировать жизненный цикл движка: {e}"));
     }
     let mut pending = Vec::new();
-    for (i, prop) in ["pause", "time-pos", "duration", "volume", "mute", "paused-for-cache"].iter().enumerate() {
+    for (i, prop) in ["pause", "time-pos", "duration", "volume", "mute", "paused-for-cache", "video-params", "container-fps"].iter().enumerate() {
         pending.push(json!({"command":["observe_property", i + 1, prop]}));
     }
     pending.extend([
@@ -152,7 +157,7 @@ fn launch(hwnd: usize, session: SessionId, path: Option<PathBuf>, volume: f64, m
     } else {
         pending.push(json!({"command":["get_property","mpv-version"],"request_id":99}));
     }
-    Ok(Running { child, _job: job, session, pipe, writer: None, started: Instant::now(), pending, loaded: false })
+    Ok(Running { child, _job: job, session, pipe, writer: None, started: Instant::now(), pending, loaded: false, shader_dir: None, upscale_revision: None })
 }
 fn write_json(writer: &mut File, v: &Value) -> Result<(), String> {
     let mut bytes = serde_json::to_vec(v).map_err(|e| e.to_string())?;
@@ -169,6 +174,62 @@ fn action_json(action: Action) -> Option<Value> {
         _ => return None,
     })
 }
+// Request IDs are unique per mode transition. Ignore late responses from old revisions.
+fn ai_request(revision: u32, kind: u64) -> u64 { 1000 + u64::from(revision) * 4 + kind }
+
+fn upscale_command(r: &mut Running, enabled: bool, revision: u32) -> Result<Value, String> {
+    let shaders = if enabled {
+        if r.shader_dir.is_none() {
+            let dir = tempfile::Builder::new().prefix("luminary-upscale-").tempdir()
+                .map_err(|e| e.to_string())?;
+            std::fs::write(dir.path().join("ArtCNN_C4F16.glsl"), MODEL_BYTES).map_err(|e| e.to_string())?;
+            r.shader_dir = Some(dir);
+        }
+        let path = r.shader_dir.as_ref().unwrap().path().join("ArtCNN_C4F16.glsl");
+        vec![path.to_str().ok_or("Недопустимый путь шейдера")?.to_owned()]
+    } else { Vec::new() };
+    Ok(json!({"command":["set_property","glsl-shaders",shaders],
+        "request_id":ai_request(revision, if enabled { 0 } else { 1 })}))
+}
+
+fn source(data: &Value) -> Option<Source> {
+    let w = u32::try_from(data["w"].as_u64()?).ok()?;
+    let h = u32::try_from(data["h"].as_u64()?).ok()?;
+    let dw = data["dw"].as_u64().and_then(|v| u32::try_from(v).ok()).unwrap_or(w);
+    let dh = data["dh"].as_u64().and_then(|v| u32::try_from(v).ok()).unwrap_or(h);
+    let gamma = data["gamma"].as_str().unwrap_or("");
+    let hdr = matches!(gamma, "pq" | "hlg" | "smpte2084" | "arib-std-b67");
+    Some(Source { coded: Size { width: w, height: h }, display: Size { width: dw, height: dh }, hdr })
+}
+
+fn render_stats(data: &Value) -> Option<RenderStats> {
+    let fresh = data["fresh"].as_array()?;
+    let mut stats = RenderStats { shader_passes: 0, shader_ms: 0.0, total_ms: 0.0 };
+    for pass in fresh {
+        let Some(ns) = pass["avg"].as_u64() else { continue; };
+        let ms = ns as f64 / 1_000_000.0;
+        stats.total_ms += ms;
+        if pass["desc"].as_str().is_some_and(|desc| desc.contains("ArtCNN")) {
+            stats.shader_passes += 1;
+            stats.shader_ms += ms;
+        }
+    }
+    Some(stats)
+}
+
+fn upscale_response(value: &Value) -> Option<Update> {
+    let id = value["request_id"].as_u64()?;
+    if id < 1000 { return None; }
+    let revision = u32::try_from((id - 1000) / 4).ok()?;
+    let ok = value["error"].as_str() == Some("success");
+    match (id - 1000) % 4 {
+        kind @ (0 | 1) => Some(Update::UpscaleApplied { revision, enabled: kind == 0, ok }),
+        2 => Some(Update::UpscaleStats { revision, stats: if ok { render_stats(&value["data"]) } else { None } }),
+        3 => Some(Update::UpscaleSuspended { revision, ok }),
+        _ => None,
+    }
+}
+
 fn read_events(reader: File, session: SessionId, tx: Sender<Event>, life: Sender<(SessionId, bool)>) {
     let mut lines = BufReader::new(reader);
     let mut line = String::new();
@@ -191,8 +252,11 @@ fn read_events(reader: File, session: SessionId, tx: Sender<Event>, life: Sender
                 Some("volume") => data.as_f64().map(Update::Volume),
                 Some("mute") => data.as_bool().map(Update::Muted),
                 Some("paused-for-cache") => data.as_bool().map(Update::Buffering),
+                Some("video-params") => Some(Update::VideoSource(source(data))),
+                Some("container-fps") => Some(Update::VideoFps(data.as_f64())),
                 _ => None,
             },
+            _ if value["request_id"].as_u64().is_some_and(|id| id >= 1000) => upscale_response(&value),
             _ if value["request_id"].as_i64() == Some(99) => {
                 if value["error"].as_str() == Some("success") && data.as_str().is_some_and(|v| !v.is_empty()) {
                     let _ = life.send((session, true));
@@ -240,7 +304,22 @@ fn supervise(hwnd: usize, requests: Receiver<Request>, events: Sender<Event>, la
             Ok(Request::Command(_, Action::Stop)) => { drop(running.take()); }
             Ok(Request::Command(session, action)) => {
                 if let Some(r) = running.as_mut().filter(|r| r.session == session) {
-                    if let Some(v) = action_json(action) {
+                    let v = match action {
+                        Action::SetUpscale { enabled, revision } => match upscale_command(r, enabled, revision) {
+                            Ok(v) => {
+                                r.upscale_revision = enabled.then_some(revision);
+                                Some(v)
+                            }
+                            Err(_) => {
+                                send_event(&events, session, Update::UpscaleApplied { revision, enabled, ok: false });
+                                None
+                            }
+                        },
+                        Action::UpscaleStats { revision } => Some(json!({"command":["get_property","vo-passes"],
+                            "request_id":ai_request(revision, 2)})),
+                        other => action_json(other),
+                    };
+                    if let Some(v) = v {
                         if let Some(writer) = r.writer.as_mut() {
                             if writer.try_send(v).is_err() { send_event(&events, session, Update::Warning("Медиадвижок не принимает команды".into())); }
                         } else if r.pending.len() < 64 { r.pending.push(v); }
@@ -284,10 +363,50 @@ fn supervise(hwnd: usize, requests: Receiver<Request>, events: Sender<Event>, la
                     }
                 }
             }
+            // Native window state is observed on the worker too: egui may stop repainting
+            // while minimized. This removes the shader even without UI ticks.
+            if let Some(revision) = r.upscale_revision {
+                let root = unsafe { GetAncestor(hwnd as _, GA_ROOT) };
+                let hidden = root.is_null() || unsafe { IsIconic(root) != 0 || IsWindowVisible(root) == 0 };
+                if hidden {
+                    if let Some(writer) = r.writer.as_ref() {
+                        let clear = json!({"command":["set_property","glsl-shaders",[]],"request_id":ai_request(revision, 3)});
+                        if writer.try_send(clear).is_ok() { r.upscale_revision = None; }
+                    }
+                }
+            }
             if !r.loaded && r.started.elapsed() > Duration::from_secs(20) {
                 failure = Some("Медиадвижок не открыл файл за 20 секунд".into());
             }
             if let Some(e) = failure { send_event(&events, r.session, Update::Failed(e)); drop(running.take()); }
         }
+    }
+}
+
+#[cfg(test)]
+mod upscale_ipc_tests {
+    use super::*;
+    #[test]
+    fn response_distinguishes_acknowledgement_and_render_evidence() {
+        let reply = json!({"request_id":ai_request(7, 0),"error":"success"});
+        assert!(matches!(upscale_response(&reply),
+            Some(Update::UpscaleApplied { revision: 7, enabled: true, ok: true })));
+        let reply = json!({"request_id":ai_request(7, 2),"error":"success",
+            "data":{"fresh":[{"desc":"ArtCNN C4F16 (Conv2D)","avg":2500000},{"desc":"scale","avg":1000000}]}});
+        match upscale_response(&reply) {
+            Some(Update::UpscaleStats { revision: 7, stats: Some(s) }) => {
+                assert_eq!(s.shader_passes, 1);
+                assert_eq!(s.shader_ms, 2.5);
+                assert_eq!(s.total_ms, 3.5);
+            }
+            _ => panic!("missing render statistics"),
+        }
+    }
+    #[test]
+    fn no_source_and_hdr_are_detected() {
+        assert!(source(&Value::Null).is_none());
+        let hdr = source(&json!({"w":1920,"h":1080,"gamma":"pq"})).unwrap();
+        assert!(hdr.hdr);
+        assert_eq!(hdr.display, Size { width: 1920, height: 1080 });
     }
 }

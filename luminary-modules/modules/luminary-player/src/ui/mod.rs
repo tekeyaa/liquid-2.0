@@ -1,10 +1,12 @@
 mod host;
 mod theme;
+mod upscale_control;
 
 use eframe::egui::{self, Align, Color32, Layout, RichText, Vec2};
 use luminary_player::{
     playback::{mpv::MpvPort, Action, Phase, PlaybackPort, PlayerState, Update},
     queue::Queue,
+    upscale::Size,
 };
 use std::{path::{Path, PathBuf}, sync::mpsc::{self, Receiver}, time::Duration};
 
@@ -42,6 +44,7 @@ struct Player {
     notice: Option<String>,
     managed_pending: bool,
     host_exit: Option<Receiver<()>>,
+    upscale: upscale_control::UpscaleControl,
 }
 
 impl Player {
@@ -56,7 +59,7 @@ impl Player {
             Some(rx)
         } else { None };
         Self { port: None, host: None, host_error: None, queue: Queue::default(), state: PlayerState::default(),
-            logo, picker: None, seek_draft: None, volume_draft: None, fullscreen: false, queue_open: false, notice: None, managed_pending: managed, host_exit }
+            logo, picker: None, seek_draft: None, volume_draft: None, fullscreen: false, queue_open: false, notice: None, managed_pending: managed, host_exit, upscale: Default::default() }
     }
     fn initialize(&mut self, frame: &eframe::Frame) {
         if self.host.is_some() || self.host_error.is_some() { return; }
@@ -91,6 +94,7 @@ impl Player {
     fn open(&mut self, index: usize) {
         if let Some(path) = self.queue.select(index) {
             self.state.begin();
+            self.upscale.new_session();
             self.seek_draft = None;
             self.notice = None;
             let action = Action::Open { path, volume: self.state.volume, muted: self.state.muted, repeat: self.state.repeat };
@@ -101,6 +105,7 @@ impl Player {
     }
     fn stop(&mut self) {
         self.state.stop();
+        self.upscale.new_session();
         self.send(Action::Stop);
     }
     fn move_play(&mut self, forward: bool) {
@@ -137,6 +142,7 @@ impl Player {
             }
         }
         for event in events {
+            if event.session == self.state.session { self.upscale.event(&event.update); }
             if self.managed_pending {
                 match &event.update {
                     Update::Ready if event.session == self.state.session => {
@@ -155,8 +161,9 @@ impl Player {
             if self.state.apply(event) {
                 if ended {
                     if self.queue.adjacent(true).is_some() { self.move_play(true); }
-                    else { self.send(Action::Stop); }
+                    else { self.upscale.new_session(); self.send(Action::Stop); }
                 } else if matches!(self.state.phase, Phase::Error(_)) {
+                    self.upscale.new_session();
                     self.send(Action::Stop);
                 }
             }
@@ -331,11 +338,21 @@ impl eframe::App for Player {
             theme::panel().show(ui, |ui| {
                 let title = self.queue.active().and_then(|i| self.queue.items().get(i)).map(|p| name(p)).unwrap_or_else(|| "Выберите медиафайл".into());
                 ui.label(RichText::new(title).size(20.));
-                let video_height = (ui.available_height() - if width < 950. { 190. } else { 150. }).max(80.);
+                let video_height = (ui.available_height() - if width < 950. { 224. } else { 184. }).max(80.);
                 let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), video_height), egui::Sense::hover());
                 ui.painter().rect_filled(rect, 12., Color32::from_rgb(12, 14, 19));
                 let show_video = self.state.active();
-                if let Some(host) = self.host.as_mut() { host.place(rect, ctx.pixels_per_point(), show_video); }
+                let scale = ctx.pixels_per_point();
+                let minimized = ctx.input(|i| i.viewport().minimized.unwrap_or(false));
+                if let Some(host) = self.host.as_mut() { host.place(rect, scale, show_video && !minimized); }
+                if self.state.active() {
+                    let viewport = Size { width: (rect.width() * scale).max(0.) as u32, height: (rect.height() * scale).max(0.) as u32 };
+                    if let Some(action) = self.upscale.tick(viewport, !minimized, matches!(self.state.phase, Phase::Playing)) {
+                        if self.port.as_mut().map_or(true, |port| port.send(self.state.session, action.clone()).is_err()) {
+                            self.upscale.command_failed(&action);
+                        }
+                    }
+                }
                 if !show_video {
                     let message = match &self.state.phase {
                         Phase::Idle if self.managed_pending => "Запуск медиадвижка…",
@@ -348,6 +365,7 @@ impl eframe::App for Player {
                         egui::FontId::proportional(16.), theme::MUTED);
                 }
                 self.controls(ui, ctx);
+                ui.horizontal_wrapped(|ui| self.upscale.ui(ui));
                 if let Phase::Error(e) = &self.state.phase { ui.colored_label(theme::DANGER, e); }
                 if let Some(e) = self.host_error.as_ref().or(self.notice.as_ref()).or(self.state.warning.as_ref()) {
                     ui.colored_label(theme::DANGER, e);
