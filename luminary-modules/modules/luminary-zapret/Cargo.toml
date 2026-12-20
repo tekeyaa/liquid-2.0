@@ -6,3 +6,31 @@ rust-version.workspace = true
 
 [dependencies]
 luminary-module-api.workspace = true
+
+[features]
+default = []
+probe = ["dep:tokio", "dep:reqwest", "dep:getrandom", "dep:base64"]
+
+[dependencies.tokio]
+version = "1"
+optional = true
+features = ["rt", "macros", "net", "time", "io-util", "sync"]
+
+[dependencies.reqwest]
+version = "0.12"
+optional = true
+default-features = false
+features = ["rustls-tls-native-roots"]
+
+[dependencies.getrandom]
+version = "0.2"
+optional = true
+
+[dependencies.base64]
+version = "0.22"
+optional = true
+
+[[bin]]
+name = "luminary-zapret-probe"
+path = "src/bin/probe.rs"
+required-features = ["probe"]

@@ -18,7 +18,7 @@ jobs:
         os: [windows-latest, ubuntu-latest]
       fail-fast: false
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: luminary-modules
@@ -27,7 +27,15 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
-      - run: cargo +stable fmt -p luminary-zapret -- --check
       - run: cargo +stable test -p luminary-zapret
-      - run: cargo +stable clippy -p luminary-zapret --all-targets -- -D warnings
-      - run: cargo +stable build -p luminary-zapret
+      - run: cargo +stable test -p luminary-zapret --features probe
+      - run: cargo +stable build --release -p luminary-zapret --features probe --bin luminary-zapret-probe
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Windows'
+        with:
+          name: luminary-zapret-probe-windows-x64
+          path: luminary-modules/target/release/luminary-zapret-probe.exe
+          if-no-files-found: error
+      - run: cargo +stable clippy -p luminary-zapret --all-targets --features probe -- -D warnings
+      - name: Check formatting
+        run: cargo +stable fmt -p luminary-zapret -- --check

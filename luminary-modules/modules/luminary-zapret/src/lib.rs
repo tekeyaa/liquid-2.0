@@ -3,6 +3,9 @@
 
 pub mod strategy;
 
+#[cfg(feature = "probe")]
+pub mod transport;
+
 use luminary_module_api::{
     Cancellation, Descriptor, ExclusiveGroup, Module, ModuleError, ModuleResult, ZAPRET,
 };
