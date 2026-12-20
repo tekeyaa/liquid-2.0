@@ -1,0 +1,164 @@
+name: Build and release liquid for Windows x64
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "src/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - ".github/workflows/release-windows.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: liquid-windows-release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 150
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_BUILD_JOBS: "2"
+      CARGO_PROFILE_RELEASE_DEBUG: "0"
+      CARGO_PROFILE_RELEASE_LTO: "false"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+      RUST_BACKTRACE: "1"
+    outputs:
+      version: ${{ steps.version.outputs.value }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install pinned Rust
+        run: |
+          rustup show
+          rustup target add x86_64-pc-windows-msvc
+          rustc --version
+          cargo --version
+
+      # LLVM and MozTools are used by Servo/SpiderMonkey's native build.
+      - uses: KyleMayes/install-llvm-action@v2
+        with:
+          version: "20.1"
+          directory: ${{ runner.temp }}/llvm
+
+      - name: Prepare Windows native build environment
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $llvmBin = Join-Path $env:LLVM_PATH 'bin'
+          "LIBCLANG_PATH=$llvmBin" >> $env:GITHUB_ENV
+          $zip = Join-Path $env:RUNNER_TEMP 'moztools-4.0.zip'
+          $dest = Join-Path $env:RUNNER_TEMP 'moztools'
+          Invoke-WebRequest 'https://github.com/servo/servo-build-deps/releases/download/msvc-deps/moztools-4.0.zip' -OutFile $zip
+          Expand-Archive -Path $zip -DestinationPath $dest -Force
+          $mozmake = Get-ChildItem $dest -Filter mozmake.exe -Recurse | Select-Object -First 1
+          if (-not $mozmake) { throw 'MozTools archive missing mozmake.exe' }
+          $mozroot = $mozmake.Directory.Parent.FullName
+          "MOZTOOLS_PATH=$mozroot" >> $env:GITHUB_ENV
+          "CC=clang-cl.exe" >> $env:GITHUB_ENV
+          "CXX=clang-cl.exe" >> $env:GITHUB_ENV
+          "LD=lld-link.exe" >> $env:GITHUB_ENV
+
+      - name: Read version from Cargo
+        id: version
+        shell: pwsh
+        run: |
+          $metadata = cargo metadata --format-version 1 --no-deps | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $version = ($metadata.packages | Where-Object name -eq 'liquid').version
+          if ($version -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') { throw 'Unsupported release version' }
+          "value=$version" >> $env:GITHUB_OUTPUT
+
+      - name: Build Windows x64 portable EXE
+        shell: pwsh
+        run: |
+          cargo build --release --target x86_64-pc-windows-msvc --features official-updates --bin liquid
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Run Rust tests
+        shell: pwsh
+        run: |
+          cargo test --release --target x86_64-pc-windows-msvc --features official-updates --bin liquid
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Verify executable and prepare assets
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $binary = 'target/x86_64-pc-windows-msvc/release/liquid.exe'
+          if (-not (Test-Path $binary -PathType Leaf)) { throw "No Windows binary built" }
+          $file = [System.IO.File]::OpenRead((Resolve-Path $binary))
+          try {
+            $reader = [System.IO.BinaryReader]::new($file)
+            if ($reader.ReadUInt16() -ne 0x5A4D) { throw "Missing MZ header" }
+            $file.Position = 0x3c
+            $peOffset = $reader.ReadUInt32()
+            $file.Position = $peOffset
+            if ($reader.ReadUInt32() -ne 0x00004550 -or $reader.ReadUInt16() -ne 0x8664) {
+              throw "Not a Windows x64 PE binary"
+            }
+          } finally { $file.Dispose() }
+          $p = Start-Process -FilePath (Resolve-Path $binary) -ArgumentList '--version' -PassThru
+          if (-not $p.WaitForExit(30000)) {
+            Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+            throw "liquid --version did not exit"
+          }
+          if ($p.ExitCode -ne 0) { throw "liquid --version failed: $($p.ExitCode)" }
+          New-Item -ItemType Directory -Force out | Out-Null
+          Copy-Item $binary out/liquid-windows-x64.exe
+          $hash = (Get-FileHash out/liquid-windows-x64.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  liquid-windows-x64.exe" | Set-Content out/liquid-windows-x64.exe.sha256 -Encoding ascii
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: liquid-${{ steps.version.outputs.value }}-windows-x64
+          path: out/*
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: liquid-${{ needs.build.outputs.version }}-windows-x64
+          path: out
+      - name: Verify and publish a new immutable version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd out
+          sha256sum -c liquid-windows-x64.exe.sha256
+          tag="v$VERSION"
+          if gh release view "$tag" --repo "$GH_REPO" --json isDraft >/dev/null 2>&1; then
+            echo "Release $tag already exists (possibly a draft). Existing assets will not be overwritten."
+            exit 0
+          fi
+          flags=()
+          if [[ "$VERSION" == *-* ]]; then flags+=(--prerelease); fi
+          # Create a draft first; clients see only completed published releases.
+          gh release create "$tag" liquid-windows-x64.exe liquid-windows-x64.exe.sha256 \
+            --repo "$GH_REPO" --target "$GITHUB_SHA" --draft "${flags[@]}" \
+            --title "liquid $VERSION for Windows x64" \
+            --notes "Portable Windows x64 build. Rust tests and PE/loader validation passed. Not Authenticode-signed. Automatic updates are enabled."
+          gh release edit "$tag" --repo "$GH_REPO" --draft=false

@@ -15,7 +15,7 @@ pub enum Shelf { History, Bookmarks }
 
 pub enum Command {
     NewTab, Close(usize), Select(usize), Go(String), Back, Forward, Reload,
-    Bookmark, Home, ClearHistory, RemoveBookmark(String), Shelf(Shelf),
+    Bookmark, Home, ClearHistory, RemoveBookmark(String), Shelf(Shelf), RestartToUpdate,
 }
 
 pub struct Chrome {
@@ -60,7 +60,7 @@ impl Chrome {
 
     pub fn draw(
         &mut self, root: &mut egui::Ui, tabs: &[Tab], selected: usize,
-        profile: &Profile, notice: &str,
+        profile: &Profile, notice: &str, updates: &crate::update::State,
     ) -> Vec<Command> {
         let mut commands = Vec::new();
         let current = &tabs[selected];
@@ -127,7 +127,10 @@ impl Chrome {
                         else { current.view.status_text().unwrap_or_else(|| "Ready".into()) };
                     ui.label(RichText::new(status).small().color(Color32::LIGHT_GRAY));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(RichText::new("Servo 0.8").small().color(ACCENT));
+                        if updates.ready.is_some() && ui.button("Restart to update").on_hover_text("Install the downloaded update and reopen liquid. Current tabs will close.").clicked() {
+                            commands.push(Command::RestartToUpdate);
+                        }
+                        ui.label(RichText::new(&updates.label).small().color(ACCENT));
                     });
                 });
             });

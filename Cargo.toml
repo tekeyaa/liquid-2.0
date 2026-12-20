@@ -1,8 +1,12 @@
 [package]
 name = "liquid"
-version = "2.0.0-alpha.1"
+version = "2.0.0-alpha.2"
 edition = "2024"
 description = "Native Rust browser powered by Servo"
+
+[features]
+default = []
+official-updates = ["dep:reqwest", "dep:self-replace"]
 
 [dependencies]
 servo = { version = "=0.8.0", default-features = false, features = ["bundled", "clipboard", "js_jit", "webgl", "subtlecrypto"] }
@@ -16,6 +20,16 @@ url = "2.5"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 directories = "6.0"
+semver = "1.0"
+sha2 = "0.10"
+tempfile = "3.15"
+
+[target.'cfg(all(target_os = "windows", target_arch = "x86_64"))'.dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls-native-roots"], optional = true }
+self-replace = { version = "1.5.1", optional = true }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
 
 [profile.release]
 debug = 0

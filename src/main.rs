@@ -1,8 +1,11 @@
+#![cfg_attr(all(target_os = "windows", not(debug_assertions)), windows_subsystem = "windows")]
+
 mod address;
 mod chrome;
 mod engine;
 mod input;
 mod profile;
+mod update;
 
 use std::{error::Error, io, rc::Rc, time::{Duration, Instant}};
 use chrome::{Chrome, Command};
@@ -25,9 +28,32 @@ use winit::{
 };
 
 #[derive(Debug)]
-pub enum AppEvent { Wake }
+pub enum AppEvent { Wake, Update(update::Event) }
 
-fn main() -> Result<(), Box<dyn Error>> {
+fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--version") {
+        println!("liquid {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
+    if let Err(error) = run() {
+        report_error("Could not start liquid", &error.to_string());
+        std::process::exit(1);
+    }
+}
+
+fn report_error(title: &str, message: &str) {
+    eprintln!("{title}: {message}");
+    #[cfg(target_os = "windows")]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
+        let title: Vec<u16> = title.encode_utf16().chain(Some(0)).collect();
+        let body: Vec<u16> = message.encode_utf16().chain(Some(0)).collect();
+        // Both UTF-16 buffers live for the duration of this synchronous call.
+        unsafe { MessageBoxW(std::ptr::null_mut(), body.as_ptr(), title.as_ptr(), MB_OK | MB_ICONERROR); }
+    }
+}
+
+fn run() -> Result<(), Box<dyn Error>> {
     // Use Servo's normal certificate validation. Do not ignore TLS errors.
     rustls::crypto::aws_lc_rs::default_provider().install_default()
         .map_err(|_| io::Error::other("Could not initialize TLS crypto provider"))?;
@@ -65,8 +91,11 @@ impl ApplicationHandler<AppEvent> for App {
         }
     }
 
-    fn user_event(&mut self, _event_loop: &ActiveEventLoop, _event: AppEvent) {
+    fn user_event(&mut self, _event_loop: &ActiveEventLoop, event: AppEvent) {
         if let Some(browser) = self.browser.as_mut() {
+            if let AppEvent::Update(update) = event {
+                browser.updates.handle(update);
+            }
             browser.pump();
             browser.window.request_redraw();
         }
@@ -80,6 +109,9 @@ impl ApplicationHandler<AppEvent> for App {
             }
             browser.pump();
             browser.event(event);
+            if browser.restart_for_update {
+                event_loop.exit();
+            }
         }
     }
 
@@ -96,8 +128,24 @@ impl ApplicationHandler<AppEvent> for App {
     }
 
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
-        // Explicitly drop GL resources and Servo before the event loop disappears.
-        self.browser.take();
+        // Finish a downloaded update only when closing normally or when the
+        // user explicitly chooses Restart to update. Drop the engine first.
+        if let Some(mut browser) = self.browser.take() {
+            let ready = browser.updates.ready.take();
+            let restart = browser.restart_for_update;
+            drop(browser);
+            if let Some(prepared) = ready {
+                match prepared.install() {
+                    Ok(exe) if restart => {
+                        if let Err(error) = std::process::Command::new(exe).spawn() {
+                            report_error("Update installed; restart liquid manually", &error.to_string());
+                        }
+                    }
+                    Ok(_) => {}
+                    Err(error) => report_error("Could not install liquid update", &error.to_string()),
+                }
+            }
+        }
     }
 }
 
@@ -119,6 +167,8 @@ struct Browser {
     pressed: Vec<MouseButton>,
     modifiers: ModifiersState,
     page_focus: bool,
+    updates: update::State,
+    restart_for_update: bool,
 }
 
 impl Browser {
@@ -140,7 +190,8 @@ impl Browser {
 
         let gui = egui_glow::EguiGlow::new(event_loop, context.glow_gl_api(), None, None, false);
         chrome::style(&gui.egui_ctx);
-        gui.egui_ctx.set_request_repaint_callback(move |_| { let _ = proxy.send_event(AppEvent::Wake); });
+        let repaint_proxy = proxy.clone();
+        gui.egui_ctx.set_request_repaint_callback(move |_| { let _ = repaint_proxy.send_event(AppEvent::Wake); });
 
         let events: Events = Default::default();
         let delegate = Rc::new(Delegate { events: events.clone() });
@@ -151,10 +202,12 @@ impl Browser {
         tab.view.set_focused(false);
         let mut chrome = Chrome::default();
         chrome.sync_address(&tab);
+        update::start(proxy);
         Ok(Self {
             gui, tabs: vec![tab], selected: 0, servo, context, window, delegate, events, chrome,
             profile, can_save, notice: load_issue.unwrap_or_default(), mouse: None,
             mouse_in_page: false, pressed: Vec::new(), modifiers: ModifiersState::empty(), page_focus: false,
+            updates: update::State::new(), restart_for_update: false,
         })
     }
 
@@ -316,6 +369,11 @@ impl Browser {
             Command::Shelf(shelf) => {
                 self.chrome.shelf = (self.chrome.shelf != Some(shelf)).then_some(shelf);
             }
+            Command::RestartToUpdate => {
+                if self.updates.ready.is_some() {
+                    self.restart_for_update = true;
+                }
+            }
             Command::ClearHistory => { self.profile.history.clear(); self.save(); }
             Command::RemoveBookmark(url) => {
                 self.profile.bookmarks.retain(|site| site.url != url);
@@ -332,7 +390,7 @@ impl Browser {
         let _ = self.context.make_current();
         let mut commands = Vec::new();
         self.gui.run(&self.window, |root| {
-            commands = self.chrome.draw(root, &self.tabs, self.selected, &self.profile, &self.notice);
+            commands = self.chrome.draw(root, &self.tabs, self.selected, &self.profile, &self.notice, &self.updates);
         });
         // Bind the OS window framebuffer (not a tab framebuffer) before egui.
         self.context.prepare_for_rendering();
