@@ -1,0 +1,33 @@
+name: Luminary Zapret checks
+
+on:
+  push:
+    branches: [feature/luminary-zapret]
+    paths:
+      - "luminary-modules/**"
+      - ".github/workflows/zapret-check.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  module:
+    strategy:
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+      fail-fast: false
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: luminary-modules
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+      - run: cargo +stable fmt -p luminary-zapret -- --check
+      - run: cargo +stable test -p luminary-zapret
+      - run: cargo +stable clippy -p luminary-zapret --all-targets -- -D warnings
+      - run: cargo +stable build -p luminary-zapret

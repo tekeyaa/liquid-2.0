@@ -1,0 +1,12 @@
+[package]
+name = "module-demo"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+luminary-module-api.workspace = true
+luminary-module-host.workspace = true
+luminary-vpn.workspace = true
+luminary-player.workspace = true
+luminary-zapret.workspace = true
