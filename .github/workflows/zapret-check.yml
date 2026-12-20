@@ -36,6 +36,8 @@ jobs:
           name: luminary-zapret-probe-windows-x64
           path: luminary-modules/target/release/luminary-zapret-probe.exe
           if-no-files-found: error
+      - name: Run real HTTPS diagnostic from CI network
+        run: cargo +stable run --release -p luminary-zapret --features probe --bin luminary-zapret-probe -- --noninteractive
       - run: cargo +stable clippy -p luminary-zapret --all-targets --features probe -- -D warnings
       - name: Check formatting
         run: cargo +stable fmt -p luminary-zapret -- --check

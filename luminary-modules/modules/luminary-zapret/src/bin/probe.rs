@@ -22,9 +22,19 @@ fn client_builder() -> ClientBuilder {
 async fn check(client: &Client, url: &str) -> String {
     let start = Instant::now();
     match client.get(url).send().await {
-        Ok(response) => format!("HTTP {} / {} ms", response.status().as_u16(), start.elapsed().as_millis()),
+        Ok(response) => format!(
+            "HTTP {} / {} ms",
+            response.status().as_u16(),
+            start.elapsed().as_millis()
+        ),
         Err(error) => {
-            let kind = if error.is_timeout() { "timeout" } else if error.is_connect() { "connect/TLS error" } else { "request failed" };
+            let kind = if error.is_timeout() {
+                "timeout"
+            } else if error.is_connect() {
+                "connect/TLS error"
+            } else {
+                "request failed"
+            };
             format!("{kind} / {} ms", start.elapsed().as_millis())
         }
     }

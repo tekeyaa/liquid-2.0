@@ -50,7 +50,10 @@ impl ProbeTunnel {
         getrandom::getrandom(&mut entropy)
             .map_err(|_| io::Error::other("secure randomness unavailable"))?;
         let password = STANDARD.encode(entropy);
-        let auth = format!("Basic {}", STANDARD.encode(format!("{AUTH_USER}:{password}")));
+        let auth = format!(
+            "Basic {}",
+            STANDARD.encode(format!("{AUTH_USER}:{password}"))
+        );
         let (stop, stop_rx) = oneshot::channel();
         let counters = Arc::new(SharedCounters::default());
         let worker = tokio::spawn(run(listener, stop_rx, auth, Arc::clone(&counters)));
@@ -81,7 +84,9 @@ impl ProbeTunnel {
             let _ = stop.send(());
         }
         if let Some(worker) = self.worker.take() {
-            worker.await.map_err(|_| io::Error::other("tunnel worker failed"))?;
+            worker
+                .await
+                .map_err(|_| io::Error::other("tunnel worker failed"))?;
         }
         Ok(())
     }
@@ -163,7 +168,9 @@ enum Rejection {
 
 fn parse_connect<'a>(header: &'a [u8], auth: &str) -> Result<&'a str, Rejection> {
     let header = std::str::from_utf8(header).map_err(|_| Rejection::BadRequest)?;
-    let header = header.strip_suffix("\r\n\r\n").ok_or(Rejection::BadRequest)?;
+    let header = header
+        .strip_suffix("\r\n\r\n")
+        .ok_or(Rejection::BadRequest)?;
     let mut lines = header.split("\r\n");
     let mut words = lines.next().ok_or(Rejection::BadRequest)?.split(' ');
     let method = words.next().ok_or(Rejection::BadRequest)?;
@@ -248,11 +255,7 @@ async fn connect_public(host: &str) -> io::Result<TcpStream> {
     Err(invalid("no supported public destination reachable"))
 }
 
-async fn serve(
-    mut client: TcpStream,
-    auth: &str,
-    counters: &SharedCounters,
-) -> io::Result<()> {
+async fn serve(mut client: TcpStream, auth: &str, counters: &SharedCounters) -> io::Result<()> {
     let header = timeout(Duration::from_secs(3), read_header(&mut client))
         .await
         .map_err(|_| invalid("CONNECT timeout"))??;
@@ -271,11 +274,15 @@ async fn serve(
     let mut upstream = match connect_public(host).await {
         Ok(upstream) => upstream,
         Err(_) => {
-            client.write_all(b"HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n").await?;
+            client
+                .write_all(b"HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n")
+                .await?;
             return Ok(());
         }
     };
-    client.write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n").await?;
+    client
+        .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+        .await?;
     forward_initial_tls(&mut client, &mut upstream, counters).await?;
     tokio::io::copy_bidirectional(&mut client, &mut upstream).await?;
     Ok(())
@@ -323,15 +330,31 @@ mod tests {
     fn restricts_authentication_and_domains() {
         let good = b"CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\nProxy-Authorization: Basic sample\r\n\r\n";
         assert_eq!(parse_connect(good, "Basic sample"), Ok("example.com"));
-        assert_eq!(parse_connect(good, "Basic different"), Err(Rejection::Authentication));
-        assert_eq!(parse_connect(b"CONNECT localhost:443 HTTP/1.1\r\n\r\n", "Basic sample"), Err(Rejection::Forbidden));
+        assert_eq!(
+            parse_connect(good, "Basic different"),
+            Err(Rejection::Authentication)
+        );
+        assert_eq!(
+            parse_connect(b"CONNECT localhost:443 HTTP/1.1\r\n\r\n", "Basic sample"),
+            Err(Rejection::Forbidden)
+        );
     }
 
     #[test]
     fn rejects_special_purpose_addresses() {
-        for addr in ["127.0.0.1", "10.0.0.1", "169.254.169.254", "100.64.1.1",
-                     "192.168.1.2", "224.0.0.1", "::1", "::ffff:127.0.0.1", "fc00::1",
-                     "fe80::1", "2001:db8::1"] {
+        for addr in [
+            "127.0.0.1",
+            "10.0.0.1",
+            "169.254.169.254",
+            "100.64.1.1",
+            "192.168.1.2",
+            "224.0.0.1",
+            "::1",
+            "::ffff:127.0.0.1",
+            "fc00::1",
+            "fe80::1",
+            "2001:db8::1",
+        ] {
             assert!(!public_ip(addr.parse().unwrap()), "{addr}");
         }
         assert!(public_ip("93.184.215.14".parse().unwrap()));
@@ -372,7 +395,10 @@ mod tests {
         let tunnel = ProbeTunnel::start().await.unwrap();
         let addr = tunnel.address;
         let mut client = TcpStream::connect(addr).await.unwrap();
-        client.write_all(b"CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\n\r\n").await.unwrap();
+        client
+            .write_all(b"CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\n\r\n")
+            .await
+            .unwrap();
         let mut response = Vec::new();
         client.read_to_end(&mut response).await.unwrap();
         assert!(response.starts_with(b"HTTP/1.1 407"));
