@@ -111,8 +111,9 @@ mod recovery {
         assert_eq!(t.tag(),Some(tag));
         assert!(!t.accept(206,"bytes 0-65535/70000",tag));
         assert!(!t.accept(206,"bytes 3-16386/70001",tag));
-        assert!(!t.accept(206,"bytes 3-65535/70000","\"v2\""));
-        assert!(t.accept(206,"bytes 3-65535/70000",tag));
+        assert!(!t.accept(206,"bytes 3-16386/70000","\"v2\""));
+        assert!(!t.accept(206,"bytes 3-65535/70000",tag));
+        assert!(t.accept(206,"bytes 3-16386/70000",tag));
         assert!(t.accept(200,"",""));
         assert!(t.data.is_empty());
     }
