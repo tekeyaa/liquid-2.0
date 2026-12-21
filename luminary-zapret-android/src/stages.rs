@@ -23,51 +23,99 @@ async fn step<T,E>(name: &str, log: &mut String, task: impl std::future::Future<
     value
 }
 
-async fn check(addr: SocketAddr, host: &'static str, path: &'static str, log: &mut String) -> Option<()> {
-    let tcp = timed("TCP", log, TcpStream::connect(addr)).await?;
+use crate::review::{Transfer, LIMIT};
+
+async fn check(addr: SocketAddr, host: &'static str, path: &'static str, log: &mut String,
+    transfer: &mut Transfer, retry: &mut bool) -> Option<()> {
+    *retry = false;
+    let tcp = timed("TCP", log, TcpStream::connect(addr), retry).await?;
     let roots = RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
     let config = ClientConfig::builder().with_root_certificates(roots).with_no_client_auth();
     let connector = TlsConnector::from(Arc::new(config));
     let name = ServerName::try_from(host).ok()?;
-    let tls = timed("TLS", log, connector.connect(name, tcp)).await?;
+    let tls = timed("TLS", log, connector.connect(name, tcp), retry).await?;
     let video = host == "interactive-examples.mdn.mozilla.net";
     let mut builder = Request::get(path).header("Host",host).header("Connection","close");
-    if video { builder = builder.header("Range","bytes=0-65535"); }
+    if video {
+        let start = transfer.offset();
+        builder = builder.header("Accept-Encoding", "identity")
+            .header("Range",format!("bytes={start}-65535"));
+        if let Some(tag) = transfer.tag() {
+            builder = builder.header("If-Range", tag);
+        }
+        log.push_str(&format!("С байта {start} · "));
+    }
     let request = builder
         .body(Empty::<hyper::body::Bytes>::new()).ok()?;
     let (mut client, driver) = step("Клиент HTTP", log, http1::handshake(TokioIo::new(tls))).await?;
     let _driver = Driver(tokio::spawn(async move { let _ = driver.await; }));
+    *retry = true;
     let response = step("Заголовки", log, client.send_request(request)).await?;
+    *retry = false;
     let status = response.status();
     log.push_str(&format!("HTTP {}",status.as_u16()));
     if !status.is_success() { return None; }
-    let mut body = response.into_body();
-    let mut prefix = Vec::new();
-    let jpeg = host == "i.ytimg.com";
-    let size = if video { 65536 } else if jpeg { 3 } else { 1 };
-    log.push_str("  ");
-    step("Данные",log,async {
-        while prefix.len() < size {
-            let frame = body.frame().await.ok_or(())?.map_err(|_| ())?;
-            if let Some(data) = frame.data_ref() {
-                prefix.extend_from_slice(&data[..data.len().min(size-prefix.len())]);
-            }
-        }
-        Ok::<(),()>(())
-    }).await?;
     if video {
-        log.push_str(if crate::review::mp4(&prefix) { "MP4 · 64 КиБ · ftyp" } else { "MP4 не подтверждён" });
+        let h = response.headers();
+        let range = h.get("content-range").and_then(|v| v.to_str().ok()).unwrap_or("");
+        let tag = h.get("etag").and_then(|v| v.to_str().ok()).unwrap_or("");
+        if h.get("content-encoding").is_some_and(|v| v != "identity")
+            || !transfer.accept(status.as_u16(), range, tag) {
+            log.push_str(" · диапазон или версия не совпали");
+            return None;
+        }
+    }
+    let mut body = response.into_body();
+    let prefix = &mut transfer.data;
+    let jpeg = host == "i.ytimg.com";
+    let size = if video { LIMIT } else if jpeg { 3 } else { 1 };
+    log.push_str("  ");
+    let now = Instant::now();
+    *retry = true;
+    while prefix.len() < size {
+        match timeout(Duration::from_secs(3), body.frame()).await {
+            Ok(Some(Ok(frame))) => {
+                if let Some(data) = frame.data_ref() {
+                    let take = data.len().min(size - prefix.len());
+                    prefix.extend_from_slice(&data[..take]);
+                }
+            }
+            Err(_) => { log.push_str("пауза >3 с"); return None; }
+            _ => { log.push_str("обрыв данных"); return None; }
+        }
+    }
+    *retry = false;
+    log.push_str(&format!("Данные {} мс · ",now.elapsed().as_millis()));
+    if video {
+        log.push_str(if crate::review::mp4(prefix) { "MP4 · 64 КиБ · ftyp" } else { "MP4 не подтверждён" });
     }
     if jpeg {
-        log.push_str(if prefix == [255,216,255] { "JPEG: сигнатура есть" } else { "JPEG не подтверждён" });
+        log.push_str(if prefix.as_slice() == [255,216,255] { "JPEG: сигнатура есть" } else { "JPEG не подтверждён" });
     }
     Some(())
 }
 
-async fn family(addr: Option<SocketAddr>, host: &'static str, path: &'static str) -> String {
-    let Some(addr) = addr else { return "нет адреса".into() };
+async fn family(mut addresses: impl Iterator<Item=SocketAddr>, host: &'static str, path: &'static str) -> String {
+    let Some(first) = addresses.next() else { return "нет адреса".into() };
+    let other = addresses.find(|a| *a != first);
     let mut log = String::new();
-    check(addr,host,path,&mut log).await;
+    let mut transfer = Transfer::default();
+    let video = host == "interactive-examples.mdn.mozilla.net";
+    let run = async {
+        for attempt in 0..if video { 3 } else { 2 } {
+            let addr = if attempt == 1 { other.unwrap_or(first) } else { first };
+            if attempt != 0 {
+                log.push_str(if addr != first { " → другой адрес · " } else { " → повтор · " });
+            }
+            let mut retry = false;
+            let ok = check(addr,host,path,&mut log,&mut transfer,&mut retry).await.is_some();
+            if video { log.push_str(&format!(" · {} Б",transfer.data.len())); }
+            if ok || !retry { break; }
+        }
+    };
+    if timeout(Duration::from_secs(18), run).await.is_err() {
+        log.push_str(&format!(" · лимит 18 с · {} Б",transfer.data.len()));
+    }
     log
 }
 
@@ -76,20 +124,22 @@ pub async fn diagnose(host: &'static str, path: &'static str) -> String {
     let Some(addresses) = step("DNS", &mut log, lookup_host((host,443))).await else { return log };
     let all: Vec<_> = addresses.filter(|a| crate::review::public(a.ip())).collect();
     let (v4,v6) = tokio::join!(
-        family(all.iter().copied().find(SocketAddr::is_ipv4),host,path),
-        family(all.iter().copied().find(SocketAddr::is_ipv6),host,path)
+        family(all.iter().copied().filter(SocketAddr::is_ipv4),host,path),
+        family(all.iter().copied().filter(SocketAddr::is_ipv6),host,path)
     );
     format!("{log}\nIPv4 · {v4}\nIPv6 · {v6}")
 }
 
-async fn timed<T>(label:&str, log:&mut String, task:impl std::future::Future<Output=std::io::Result<T>>) -> Option<T> {
+async fn timed<T>(label:&str, log:&mut String, task:impl std::future::Future<Output=std::io::Result<T>>, retry:&mut bool) -> Option<T> {
     use std::io::ErrorKind;
     let now = Instant::now();
     let result = timeout(Duration::from_secs(5), task).await;
     let (value, state) = match result {
         Ok(Ok(v)) => (Some(v), "OK"),
-        Err(_) => (None,"тайм-аут"),
+        Err(_) => { *retry = true; (None,"тайм-аут") },
         Ok(Err(e)) => {
+            *retry = matches!(e.kind(), ErrorKind::TimedOut | ErrorKind::ConnectionReset
+                | ErrorKind::UnexpectedEof | ErrorKind::ConnectionAborted | ErrorKind::BrokenPipe);
             let category = match e.kind() {
                 ErrorKind::TimedOut => "тайм-аут",
                 ErrorKind::ConnectionReset => "сброс",

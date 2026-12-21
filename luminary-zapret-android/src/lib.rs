@@ -216,7 +216,7 @@ impl eframe::App for ProbeApp {
                     }
                     ui.vertical(|ui| {
                         ui.label(RichText::new("LUMINARY").size(23.0).strong().color(GOLD));
-                        ui.label(RichText::new("ZAPRET · Android 0.3.0").size(15.0).color(MUTED));
+                        ui.label(RichText::new("ZAPRET · Android 0.3.1").size(15.0).color(MUTED));
                     });
                 });
                 ui.separator();
@@ -243,7 +243,7 @@ impl eframe::App for ProbeApp {
                     (self.reports.len()+self.details.len()) as f32 / 10.0,
                 ).text(format!("{} / {}", self.reports.len()+self.details.len(), 10)));
                 if self.events.is_none() && !self.details.is_empty() && ui.button("Копировать отчёт").clicked() {
-                    let mut out = String::from("Luminary 0.3.0 · прямые проверки\n");
+                    let mut out = String::from("Luminary 0.3.1 · прямые проверки\n");
                     for (name, line) in &self.details {
                         out.push_str(&format!("{name}\n{line}\n"));
                     }

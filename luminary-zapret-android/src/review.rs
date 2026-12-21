@@ -53,3 +53,76 @@ mod tests {
         assert!(!reuse(Some(0),Some(0),1));
     }
 }
+
+pub const LIMIT: usize = 65536;
+
+#[derive(Default)]
+pub struct Transfer {
+    pub data: Vec<u8>,
+    identity: Option<(String, u64)>,
+}
+
+impl Transfer {
+    pub fn offset(&mut self) -> usize {
+        if self.identity.is_none() {
+            self.data.clear();
+        }
+        self.data.len()
+    }
+
+    pub fn tag(&self) -> Option<&str> {
+        self.identity.as_ref().map(|(tag, _)| tag.as_str())
+    }
+
+    pub fn accept(&mut self, status: u16, range: &str, tag: &str) -> bool {
+        if status == 200 {
+            self.data.clear();
+            self.identity = None;
+            return true;
+        }
+        if status != 206 { return false; }
+        let expected = format!("bytes {}-65535/", self.data.len());
+        let Some(total) = range.strip_prefix(&expected).and_then(|v| v.parse::<u64>().ok()) else {
+            return false;
+        };
+        if total < LIMIT as u64 { return false; }
+        if let Some((prior, size)) = &self.identity {
+            return tag == prior && total == *size;
+        }
+        if !self.data.is_empty() { return false; }
+        if tag.len() >= 2 && tag.starts_with('"') && tag.ends_with('"')
+            && tag.as_bytes()[1..tag.len()-1].iter().all(|b| (33..=126).contains(b) && *b != 34) {
+            self.identity = Some((tag.to_owned(), total));
+        }
+        true
+    }
+}
+
+#[cfg(test)]
+mod recovery {
+    use super::*;
+    #[test]
+    fn resumes_only_identical_bytes() {
+        let mut t = Transfer::default();
+        let tag = "\"v1\"";
+        assert!(t.accept(206,"bytes 0-65535/70000",tag));
+        t.data.extend([1,2,3]);
+        assert_eq!(t.offset(),3);
+        assert_eq!(t.tag(),Some(tag));
+        assert!(!t.accept(206,"bytes 0-65535/70000",tag));
+        assert!(!t.accept(206,"bytes 3-65535/70001",tag));
+        assert!(!t.accept(206,"bytes 3-65535/70000","\"v2\""));
+        assert!(t.accept(206,"bytes 3-65535/70000",tag));
+        assert!(t.accept(200,"",""));
+        assert!(t.data.is_empty());
+    }
+    #[test]
+    fn weak_validator_requires_restart() {
+        let mut t = Transfer::default();
+        assert!(t.accept(206,"bytes 0-65535/70000","W/\"v1\""));
+        t.data.push(1);
+        assert_eq!(t.offset(),0);
+        assert!(!t.accept(429,"",""));
+        assert!(!t.accept(206,"bytes 0-65535/15",""));
+    }
+}
