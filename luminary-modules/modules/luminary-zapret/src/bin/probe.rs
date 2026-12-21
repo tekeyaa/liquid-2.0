@@ -2,6 +2,8 @@
 
 #[path = "probe/adaptive.rs"]
 mod adaptive;
+#[path = "probe/local.rs"]
+mod local;
 
 use luminary_zapret::transport::ProbeTunnel;
 use reqwest::{redirect::Policy, Client, ClientBuilder};
@@ -45,6 +47,13 @@ async fn check(client: &Client, url: &str) -> String {
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
+    if std::env::args().any(|arg| arg == "--local") || std::env::args().len() == 1 {
+        if let Err(error) = local::run().await {
+            eprintln!("Local proxy: {error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     println!("Luminary Zapret - experimental HTTPS diagnostic");
     println!("Certificate verification remains enabled.");
     println!("Results are HTTP response headers, NOT video playback or full site availability.\n");

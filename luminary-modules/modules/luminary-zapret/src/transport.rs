@@ -31,12 +31,14 @@ pub enum TlsProfile {
     #[default]
     Early,
     Midpoint,
+    Local,
 }
 
 impl TlsProfile {
     fn split(self, record_len: usize) -> usize {
         match self {
             Self::Early => 8,
+            Self::Local => record_len.saturating_sub(5) / 3,
             Self::Midpoint => record_len.saturating_sub(5) / 2,
         }
     }
@@ -91,6 +93,19 @@ impl ProbeTunnel {
         })
     }
 
+    pub fn endpoint(&self) -> SocketAddr {
+        self.address
+    }
+
+    /// Session-only credentials. Never write these to a file or log.
+    pub fn credentials(&self) -> (&'static str, &str) {
+        (AUTH_USER, &self.password)
+    }
+
+    pub fn running(&self) -> bool {
+        self.worker.as_ref().is_some_and(|task| !task.is_finished())
+    }
+
     /// The caller keeps this proxy inside the test client; never print its credentials.
     pub fn proxy(&self) -> Result<reqwest::Proxy, reqwest::Error> {
         reqwest::Proxy::https(format!("http://{}", self.address))
@@ -136,6 +151,11 @@ async fn run(
     profile: TlsProfile,
 ) {
     let mut tasks = JoinSet::new();
+    let limit = if profile == TlsProfile::Local {
+        64
+    } else {
+        CONNECTION_LIMIT
+    };
     loop {
         tokio::select! {
             biased;
@@ -143,11 +163,16 @@ async fn run(
             _ = tasks.join_next(), if !tasks.is_empty() => {},
             accepted = listener.accept() => {
                 match accepted {
-                    Ok((socket, peer)) if peer.ip().is_loopback() && tasks.len() < CONNECTION_LIMIT => {
+                    Ok((socket, peer)) if peer.ip().is_loopback() && tasks.len() < limit => {
                         let auth = auth.clone();
                         let counters = Arc::clone(&counters);
                         tasks.spawn(async move {
-                            let _ = timeout(Duration::from_secs(30), serve(socket, &auth, &counters, profile)).await;
+                            let session = serve(socket, &auth, &counters, profile);
+                            if profile == TlsProfile::Local {
+                                let _ = session.await;
+                            } else {
+                                let _ = timeout(Duration::from_secs(30), session).await;
+                            }
                         });
                     }
                     Ok(_) => {}
@@ -192,7 +217,42 @@ enum Rejection {
     Forbidden,
 }
 
-fn parse_connect<'a>(header: &'a [u8], auth: &str) -> Result<&'a str, Rejection> {
+fn service_host(host: &str) -> bool {
+    const SERVICES: &[&str] = &[
+        "youtube.com",
+        "youtu.be",
+        "googlevideo.com",
+        "ytimg.com",
+        "ggpht.com",
+        "gstatic.com",
+        "youtubei.googleapis.com",
+        "googleusercontent.com",
+        "instagram.com",
+        "cdninstagram.com",
+        "fbcdn.net",
+        "discord.com",
+        "discord.gg",
+        "discordapp.com",
+        "discordapp.net",
+        "discord.media",
+    ];
+    host.len() <= 253
+        && host.split('.').all(|label| {
+            (1..=63).contains(&label.len())
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        })
+        && SERVICES.iter().any(|&domain| {
+            host == domain || host.strip_suffix(domain).is_some_and(|p| p.ends_with('.'))
+        })
+}
+
+fn parse_connect<'a>(
+    header: &'a [u8],
+    auth: &str,
+    local: bool,
+) -> Result<&'a str, Rejection> {
     let header = std::str::from_utf8(header).map_err(|_| Rejection::BadRequest)?;
     let header = header
         .strip_suffix("\r\n\r\n")
@@ -206,7 +266,7 @@ fn parse_connect<'a>(header: &'a [u8], auth: &str) -> Result<&'a str, Rejection>
         return Err(Rejection::BadRequest);
     }
     let host = authority.strip_suffix(":443").ok_or(Rejection::Forbidden)?;
-    if !ALLOWED.contains(&host) {
+    if !(ALLOWED.contains(&host) || local && service_host(host)) {
         return Err(Rejection::Forbidden);
     }
 
@@ -290,7 +350,7 @@ async fn serve(
     let header = timeout(Duration::from_secs(3), read_header(&mut client))
         .await
         .map_err(|_| invalid("CONNECT timeout"))??;
-    let host = match parse_connect(&header, auth) {
+    let host = match parse_connect(&header, auth, profile == TlsProfile::Local) {
         Ok(host) => host,
         Err(reason) => {
             let response = match reason {
@@ -314,7 +374,12 @@ async fn serve(
     client
         .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
         .await?;
-    forward_initial_tls(&mut client, &mut upstream, counters, profile).await?;
+    timeout(
+        Duration::from_secs(10),
+        forward_initial_tls(&mut client, &mut upstream, counters, profile),
+    )
+    .await
+    .map_err(|_| invalid("TLS start timeout"))??;
     tokio::io::copy_bidirectional(&mut client, &mut upstream).await?;
     Ok(())
 }
@@ -361,15 +426,32 @@ mod tests {
     #[test]
     fn restricts_authentication_and_domains() {
         let good = b"CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\nProxy-Authorization: Basic sample\r\n\r\n";
-        assert_eq!(parse_connect(good, "Basic sample"), Ok("example.com"));
+        assert_eq!(parse_connect(good, "Basic sample", false), Ok("example.com"));
         assert_eq!(
-            parse_connect(good, "Basic different"),
+            parse_connect(good, "Basic different", false),
             Err(Rejection::Authentication)
         );
         assert_eq!(
-            parse_connect(b"CONNECT localhost:443 HTTP/1.1\r\n\r\n", "Basic sample"),
+            parse_connect(b"CONNECT localhost:443 HTTP/1.1\r\n\r\n", "Basic sample", false),
             Err(Rejection::Forbidden)
         );
+    }
+
+    #[test]
+    fn limits_service_suffixes() {
+        assert!(service_host("r1.googlevideo.com"));
+        assert!(service_host("gateway.discord.gg"));
+        assert!(service_host("cdninstagram.com"));
+        for bad in [
+            "evilyoutube.com",
+            "youtube.com.invalid",
+            ".youtube.com",
+            "user@youtube.com",
+            "a..discord.com",
+            "localhost",
+        ] {
+            assert!(!service_host(bad));
+        }
     }
 
     #[test]

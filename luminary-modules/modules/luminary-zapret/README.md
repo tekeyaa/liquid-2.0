@@ -1,3 +1,7 @@
+# Luminary Local 0.5.0 · Windows x64
+
+Open luminary-zapret-probe.exe in a private console to start the authenticated loopback CONNECT proxy. Type edge and press Enter to open isolated InPrivate tabs. Use the displayed session credentials only in the browser's proxy dialog for the displayed loopback endpoint. Never share the console or enter credentials into a page. Close these windows then press Enter to stop. No system settings are touched. Edge profile files remain under %LOCALAPPDATA%/Luminary/Test-PORT. Other clients can use the endpoint and credentials with HTTP proxy auth. HTTPS on port 443 only, restricted to configured public service domains. Third-party dependencies and UDP voice may fail. No bypass guarantee. Use --noninteractive for the original diagnostic or --adaptive for comparison.
+
 # Luminary Zapret — experimental strategy checkpoint
 
 Target: native Rust, Windows x64, Servo integration via Luminary Modules SDK.
