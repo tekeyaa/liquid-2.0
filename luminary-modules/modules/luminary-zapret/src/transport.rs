@@ -241,18 +241,16 @@ fn service_host(host: &str) -> bool {
             (1..=63).contains(&label.len())
                 && !label.starts_with('-')
                 && !label.ends_with('-')
-                && label.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                && label
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
         })
         && SERVICES.iter().any(|&domain| {
             host == domain || host.strip_suffix(domain).is_some_and(|p| p.ends_with('.'))
         })
 }
 
-fn parse_connect<'a>(
-    header: &'a [u8],
-    auth: &str,
-    local: bool,
-) -> Result<&'a str, Rejection> {
+fn parse_connect<'a>(header: &'a [u8], auth: &str, local: bool) -> Result<&'a str, Rejection> {
     let header = std::str::from_utf8(header).map_err(|_| Rejection::BadRequest)?;
     let header = header
         .strip_suffix("\r\n\r\n")
@@ -426,13 +424,20 @@ mod tests {
     #[test]
     fn restricts_authentication_and_domains() {
         let good = b"CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\nProxy-Authorization: Basic sample\r\n\r\n";
-        assert_eq!(parse_connect(good, "Basic sample", false), Ok("example.com"));
+        assert_eq!(
+            parse_connect(good, "Basic sample", false),
+            Ok("example.com")
+        );
         assert_eq!(
             parse_connect(good, "Basic different", false),
             Err(Rejection::Authentication)
         );
         assert_eq!(
-            parse_connect(b"CONNECT localhost:443 HTTP/1.1\r\n\r\n", "Basic sample", false),
+            parse_connect(
+                b"CONNECT localhost:443 HTTP/1.1\r\n\r\n",
+                "Basic sample",
+                false
+            ),
             Err(Rejection::Forbidden)
         );
     }
