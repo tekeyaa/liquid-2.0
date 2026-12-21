@@ -26,20 +26,28 @@ async fn step<T,E>(name: &str, log: &mut String, task: impl std::future::Future<
 use crate::review::{Transfer, LIMIT};
 
 async fn check(addr: SocketAddr, host: &'static str, path: &'static str, log: &mut String,
-    transfer: &mut Transfer, retry: &mut bool) -> Option<()> {
+    transfer: &mut Transfer, retry: &mut bool, negotiate: bool) -> Option<()> {
     *retry = false;
     let tcp = timed("TCP", log, TcpStream::connect(addr), retry).await?;
     let roots = RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-    let config = ClientConfig::builder().with_root_certificates(roots).with_no_client_auth();
+    let mut config = ClientConfig::builder().with_root_certificates(roots).with_no_client_auth();
+    if negotiate { config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()]; log.push_str("ALPN · "); }
     let connector = TlsConnector::from(Arc::new(config));
     let name = ServerName::try_from(host).ok()?;
     let tls = timed("TLS", log, connector.connect(name, tcp), retry).await?;
     let video = host == "interactive-examples.mdn.mozilla.net";
-    let mut builder = Request::get(path).header("Host",host).header("Connection","close");
+    let h2 = tls.get_ref().1.alpn_protocol() == Some(&b"h2"[..]);
+    let mut builder = if h2 {
+        log.push_str("HTTP/2 · ");
+        Request::get(format!("https://{host}{path}")).version(hyper::Version::HTTP_2)
+    } else {
+        log.push_str("HTTP/1.1 · ");
+        Request::get(path).header("Host",host).header("Connection","close")
+    };
     if video {
         let start = transfer.offset();
         builder = builder.header("Accept-Encoding", "identity")
-            .header("Range",format!("bytes={start}-65535"));
+            .header("Range",format!("bytes={start}-{}",transfer.end()));
         if let Some(tag) = transfer.tag() {
             builder = builder.header("If-Range", tag);
         }
@@ -47,10 +55,17 @@ async fn check(addr: SocketAddr, host: &'static str, path: &'static str, log: &m
     }
     let request = builder
         .body(Empty::<hyper::body::Bytes>::new()).ok()?;
-    let (mut client, driver) = step("Клиент HTTP", log, http1::handshake(TokioIo::new(tls))).await?;
-    let _driver = Driver(tokio::spawn(async move { let _ = driver.await; }));
     *retry = true;
-    let response = step("Заголовки", log, client.send_request(request)).await?;
+    let (response,_driver) = if h2 {
+        let (mut client, driver) = step("Клиент",log,hyper::client::conn::http2::handshake(
+            hyper_util::rt::TokioExecutor::new(),TokioIo::new(tls))).await?;
+        let guard = Driver(tokio::spawn(async move { let _ = driver.await; }));
+        (step("Заголовки",log,client.send_request(request)).await?,guard)
+    } else {
+        let (mut client, driver) = step("Клиент",log,http1::handshake(TokioIo::new(tls))).await?;
+        let guard = Driver(tokio::spawn(async move { let _ = driver.await; }));
+        (step("Заголовки",log,client.send_request(request)).await?,guard)
+    };
     *retry = false;
     let status = response.status();
     log.push_str(&format!("HTTP {}",status.as_u16()));
@@ -66,9 +81,10 @@ async fn check(addr: SocketAddr, host: &'static str, path: &'static str, log: &m
         }
     }
     let mut body = response.into_body();
+    let goal = if status.as_u16() == 206 { transfer.end()+1 } else { LIMIT };
     let prefix = &mut transfer.data;
     let jpeg = host == "i.ytimg.com";
-    let size = if video { LIMIT } else if jpeg { 3 } else { 1 };
+    let size = if video { goal } else if jpeg { 3 } else { 1 };
     log.push_str("  ");
     let now = Instant::now();
     *retry = true;
@@ -86,6 +102,10 @@ async fn check(addr: SocketAddr, host: &'static str, path: &'static str, log: &m
     }
     *retry = false;
     log.push_str(&format!("Данные {} мс · ",now.elapsed().as_millis()));
+    if video && prefix.len() < LIMIT {
+        *retry = true;
+        return None;
+    }
     if video {
         log.push_str(if crate::review::mp4(prefix) { "MP4 · 64 КиБ · ftyp" } else { "MP4 не подтверждён" });
     }
@@ -102,15 +122,17 @@ async fn family(mut addresses: impl Iterator<Item=SocketAddr>, host: &'static st
     let mut transfer = Transfer::default();
     let video = host == "interactive-examples.mdn.mozilla.net";
     let run = async {
-        for attempt in 0..if video { 3 } else { 2 } {
+        for attempt in 0..if video { 6 } else { 2 } {
+            let before = transfer.data.len();
             let addr = if attempt == 1 { other.unwrap_or(first) } else { first };
             if attempt != 0 {
                 log.push_str(if addr != first { " → другой адрес · " } else { " → повтор · " });
             }
             let mut retry = false;
-            let ok = check(addr,host,path,&mut log,&mut transfer,&mut retry).await.is_some();
+            let ok = check(addr,host,path,&mut log,&mut transfer,&mut retry,attempt > 0 && !video).await.is_some();
             if video { log.push_str(&format!(" · {} Б",transfer.data.len())); }
             if ok || !retry { break; }
+            if video && !transfer.can_continue(attempt + 1,before) { break; }
         }
     };
     if timeout(Duration::from_secs(18), run).await.is_err() {

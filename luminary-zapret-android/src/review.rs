@@ -81,7 +81,7 @@ impl Transfer {
             return true;
         }
         if status != 206 { return false; }
-        let expected = format!("bytes {}-65535/", self.data.len());
+        let expected = format!("bytes {}-{}/", self.data.len(),self.end());
         let Some(total) = range.strip_prefix(&expected).and_then(|v| v.parse::<u64>().ok()) else {
             return false;
         };
@@ -110,7 +110,7 @@ mod recovery {
         assert_eq!(t.offset(),3);
         assert_eq!(t.tag(),Some(tag));
         assert!(!t.accept(206,"bytes 0-65535/70000",tag));
-        assert!(!t.accept(206,"bytes 3-65535/70001",tag));
+        assert!(!t.accept(206,"bytes 3-16386/70001",tag));
         assert!(!t.accept(206,"bytes 3-65535/70000","\"v2\""));
         assert!(t.accept(206,"bytes 3-65535/70000",tag));
         assert!(t.accept(200,"",""));
@@ -124,5 +124,53 @@ mod recovery {
         assert_eq!(t.offset(),0);
         assert!(!t.accept(429,"",""));
         assert!(!t.accept(206,"bytes 0-65535/15",""));
+    }
+}
+
+impl Transfer {
+    pub fn end(&self) -> usize {
+        if self.data.is_empty() || self.tag().is_none() {
+            LIMIT-1
+        } else {
+            (self.data.len()+16384).min(LIMIT)-1
+        }
+    }
+
+    pub fn can_continue(&self, completed: usize, before: usize) -> bool {
+        self.data.len() < LIMIT && (completed < 3 ||
+            (completed < 6 && self.tag().is_some() && self.data.len() > before))
+    }
+}
+
+#[cfg(test)]
+mod field_test {
+    use super::*;
+    #[test]
+    fn mobile_trace_can_finish_last_8082_bytes() {
+        let mut t = Transfer::default();
+        let mut fixture = vec![42; LIMIT];
+        fixture[..8].copy_from_slice(b"\0\0\0\x18ftyp");
+        for (i, end) in [19154,35538,51922,57454,65536].into_iter().enumerate() {
+            let start = t.offset();
+            let last = t.end();
+            assert!(end <= last+1);
+            assert!(t.accept(206,&format!("bytes {start}-{last}/90000"),"\"v1\""));
+            if i == 4 { assert_eq!(end-start,8082); }
+            t.data.extend_from_slice(&fixture[start..end]);
+            assert_eq!(t.can_continue(i+1,start),end < LIMIT);
+        }
+        assert_eq!(t.data,fixture);
+        assert!(mp4(&t.data));
+    }
+    #[test]
+    fn no_extra_attempt_without_progress_or_validator() {
+        let mut t = Transfer::default();
+        t.data.push(1);
+        assert!(!t.can_continue(3,0));
+        t.offset();
+        assert!(t.accept(206,"bytes 0-65535/90000","\"v1\""));
+        t.data.push(1);
+        assert!(!t.can_continue(3,1));
+        assert!(!t.can_continue(6,0));
     }
 }

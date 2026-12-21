@@ -136,6 +136,23 @@ pub struct ProbeError;
 pub async fn run(
     mut report: impl FnMut(&'static str, Vec<Sample>, Decision),
 ) -> Result<(), ProbeError> {
+    let (left, right) = SITES.split_at(SITES.len() / 2);
+    let mut reports = Vec::new();
+    let (a, b) = tokio::join!(batch(left), batch(right));
+    for results in [a, b] {
+        reports.extend(results?);
+    }
+    for (name, samples) in reports {
+        let decision = evaluate(&samples);
+        report(name, samples, decision);
+    }
+    Ok(())
+}
+
+async fn batch(
+    sites: &[(&'static str, &'static str)],
+) -> Result<Vec<(&'static str, Vec<Sample>)>, ProbeError> {
+    let mut reports = Vec::new();
     let direct = client_builder().build().map_err(|_| ProbeError)?;
     let early = ProbeTunnel::start_with_profile(TlsProfile::Early)
         .await
@@ -151,7 +168,7 @@ pub async fn run(
         .proxy(midpoint.proxy().map_err(|_| ProbeError)?)
         .build()
         .map_err(|_| ProbeError)?;
-    for (name, url) in SITES {
+    for (name, url) in sites {
         let mut observations = Vec::new();
         for _ in 1..=2 {
             let (a, b, c) = tokio::join!(
@@ -161,14 +178,14 @@ pub async fn run(
             );
             observations.extend([a, b, c]);
         }
-        let decision = evaluate(&observations);
-        report(name, observations, decision);
+        reports.push((*name, observations));
     }
     drop(early_client);
     drop(midpoint_client);
     let (a, b) = tokio::join!(early.stop(), midpoint.stop());
     a.map_err(|_| ProbeError)?;
-    b.map_err(|_| ProbeError)
+    b.map_err(|_| ProbeError)?;
+    Ok(reports)
 }
 
 #[cfg(test)]
