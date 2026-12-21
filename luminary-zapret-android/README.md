@@ -14,3 +14,6 @@ Do not enable other VPNs/proxies during the baseline measurement.
 
 The APK is built with cargo-apk; from this directory run `cargo apk build`
 with Android SDK/build-tools 35, NDK 27.2 and Rust target aarch64-linux-android.
+
+
+0.2.0 adds separate direct IPv4/IPv6 traces using the first resolved address per family and a JPEG signature check for a public YouTube thumbnail. Stages have individual 5 s deadlines. HTTP/1.1 is local client setup. The clipboard button exports a sanitized report on demand. No disk history. The probes run concurrently and are not a throughput or playback benchmark.

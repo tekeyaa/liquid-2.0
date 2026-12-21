@@ -1,6 +1,6 @@
 [package]
 name = "luminary-zapret-android"
-version = "0.1.1"
+version = "0.2.0"
 edition = "2021"
 publish = false
 
@@ -11,6 +11,12 @@ resolver = "2"
 crate-type = ["cdylib"]
 
 [dependencies]
+jni = "0.21"
+hyper = { version = "1", features = ["client","http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+http-body-util = "0.1"
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring","tls12"] }
+webpki-roots = "1"
 luminary-zapret = { path = "../luminary-modules/modules/luminary-zapret", features = ["probe"] }
 eframe = { version = "=0.31.1", default-features = false, features = ["glow", "default_fonts", "android-native-activity"] }
 android-activity = { version = "0.6", features = ["native-activity"] }

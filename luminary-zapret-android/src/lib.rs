@@ -1,3 +1,4 @@
+mod stages;
 use eframe::egui::{self, Color32, RichText};
 use luminary_zapret::adaptive::{self, Failure, Sample};
 use luminary_zapret::policy::{Decision, Route};
@@ -16,10 +17,13 @@ struct Report {
 
 enum Event {
     Report(Report),
+    Detail(&'static str, String),
     Done(&'static str),
 }
 
 struct ProbeApp {
+    app: android_activity::AndroidApp,
+    details: Vec<(&'static str, String)>,
     logo: Option<egui::TextureHandle>,
     reports: Vec<Report>,
     events: Option<Receiver<Event>>,
@@ -28,7 +32,7 @@ struct ProbeApp {
 }
 
 impl ProbeApp {
-    fn new(cc: &eframe::CreationContext<'_>) -> Self {
+    fn new(app: android_activity::AndroidApp, cc: &eframe::CreationContext<'_>) -> Self {
         let ctx = &cc.egui_ctx;
         let mut visuals = egui::Visuals::dark();
         visuals.panel_fill = Color32::from_rgb(18, 19, 23);
@@ -53,7 +57,7 @@ impl ProbeApp {
             )
         });
         Self {
-            logo,
+            app, details: Vec::new(), logo,
             reports: Vec::new(),
             events: None,
             cancel: None,
@@ -75,12 +79,33 @@ impl ProbeApp {
                     Ok(runtime) => runtime.block_on(async {
                         tokio::select! {
                             _ = &mut cancelled => "Проверка отменена",
-                            result = adaptive::run(|name, observations, decision| {
+                            result = async {
+                            let routes = adaptive::run(|name, observations, decision| {
                                 let _ = tx.send(Event::Report(Report {
                                     name, observations, decision,
                                 }));
                                 ctx.request_repaint();
-                            }) => if result.is_ok() {
+                            });
+                            let trace = async {
+                                let one = |name, host, path| {
+                                    let sender = tx.clone();
+                                    let repaint = ctx.clone();
+                                    async move {
+                                        let data = stages::diagnose(host, path).await;
+                                        let _ = sender.send(Event::Detail(name, data));
+                                        repaint.request_repaint();
+                                    }
+                                };
+                                tokio::join!(
+                                    one("YouTube", "www.youtube.com", "/"),
+                                    one("Instagram", "www.instagram.com", "/"),
+                                    one("Discord Gateway API", "discord.com", "/api/v10/gateway"),
+                                    one("Example", "example.com", "/"),
+                                    one("Превью YouTube", "i.ytimg.com", "/vi/M7lc1UVf-VE/default.jpg")
+                                );
+                            };
+                            tokio::join!(routes, trace).0
+                            } => if result.is_ok() {
                                 "Проверка завершена"
                             } else {
                                 "Ошибка запуска или завершения проверки"
@@ -97,7 +122,7 @@ impl ProbeApp {
             self.status = "Не удалось запустить проверку";
             return;
         }
-        self.reports.clear();
+        self.reports.clear(); self.details.clear();
         self.events = Some(rx);
         self.cancel = Some(cancel);
         self.status = "Проверяю соединения…";
@@ -109,6 +134,7 @@ impl ProbeApp {
             loop {
                 match rx.try_recv() {
                     Ok(Event::Report(report)) => self.reports.push(report),
+                    Ok(Event::Detail(name, data)) => self.details.push((name, data)),
                     Ok(Event::Done(status)) => {
                         done = Some(status);
                         break;
@@ -141,12 +167,12 @@ impl eframe::App for ProbeApp {
                     }
                     ui.vertical(|ui| {
                         ui.label(RichText::new("LUMINARY").size(23.0).strong().color(GOLD));
-                        ui.label(RichText::new("ZAPRET · Android 0.1.1").size(15.0).color(MUTED));
+                        ui.label(RichText::new("ZAPRET · Android 0.2.0").size(15.0).color(MUTED));
                     });
                 });
                 ui.separator();
                 ui.heading("Диагностика сети");
-                ui.label("Проверка HTTPS через прямое соединение и два локальных пробных маршрута.");
+                ui.label("Прямые проверки IPv4 и IPv6, превью YouTube и сравнение маршрутов.");
                 if self.events.is_none() {
                     if ui.add_sized(
                         [ui.available_width(), 48.0],
@@ -165,14 +191,36 @@ impl eframe::App for ProbeApp {
                 }
                 ui.label(RichText::new(self.status).color(GOLD));
                 ui.add(egui::ProgressBar::new(
-                    self.reports.len() as f32 / adaptive::SITES.len() as f32,
-                ).text(format!("{} / {}", self.reports.len(), adaptive::SITES.len())));
+                    (self.reports.len()+self.details.len()) as f32 / 9.0,
+                ).text(format!("{} / {}", self.reports.len()+self.details.len(), 9)));
+                if self.events.is_none() && !self.details.is_empty() && ui.button("Копировать отчёт").clicked() {
+                    let mut out = String::from("Luminary 0.2.0 · прямые проверки\n");
+                    for (name, line) in &self.details {
+                        out.push_str(&format!("{name}\n{line}\n"));
+                    }
+                    for r in &self.reports {
+                        out.push_str(&format!("{} {:?}\n",r.name,r.decision));
+                        for s in &r.observations {
+                            let o = s.observation;
+                            let code = o.status.map(|v|v.to_string()).unwrap_or_else(||format!("{:?}",s.failure));
+                            out.push_str(&format!("{} {} {}ms applied={}\n",o.route.label(),code,o.elapsed_ms,o.applied));
+                        }
+                    }
+                    self.status = if clipboard(&self.app, &out) { "Отчёт скопирован" } else { "Ошибка копирования" };
+                }
+                if let Some((name,data)) = self.details.iter().find(|d| d.0 == "Превью YouTube") {
+                    ui.strong(*name);
+                    ui.label(data.as_str());
+                }
                 for (name, _) in adaptive::SITES {
                     egui::Frame::group(ui.style())
                         .fill(Color32::from_rgb(25, 27, 32))
                         .show(ui, |ui| {
                             ui.set_min_width((ui.available_width() - 12.0).max(0.0));
                             ui.label(RichText::new(*name).size(18.0).strong());
+                            if let Some((_,line)) = self.details.iter().find(|d| d.0 == *name) {
+                                ui.label(line.as_str());
+                            }
                             if let Some(report) = self.reports.iter().find(|r| r.name == *name) {
                                 for route in [Route::Direct, Route::Early, Route::Midpoint] {
                                     ui.label(RichText::new(match route {
@@ -243,14 +291,36 @@ impl Drop for ProbeApp {
 fn android_main(app: android_activity::AndroidApp) {
     android_logger::init_once(android_logger::Config::default().with_tag("LuminaryZapret"));
     let options = eframe::NativeOptions {
-        android_app: Some(app),
+        android_app: Some(app.clone()),
         ..Default::default()
     };
     if let Err(error) = eframe::run_native(
         "Luminary Zapret",
         options,
-        Box::new(|cc| Ok(Box::new(ProbeApp::new(cc)))),
+        Box::new(move |cc| Ok(Box::new(ProbeApp::new(app, cc)))),
     ) {
         log::error!("GUI startup failed: {error}");
     }
+}
+
+fn clipboard(app: &android_activity::AndroidApp, text: &str) -> bool {
+    use jni::objects::{JObject,JValue};
+    // The NativeActivity global reference belongs to AndroidApp and is
+    // borrowed only while the activity is alive. Release local refs per call.
+    let Ok(vm) = (unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast()) }) else { return false };
+    let Ok(mut env) = vm.attach_current_thread() else { return false };
+    let result: jni::errors::Result<()> = env.with_local_frame(12, |env| {
+        let activity = unsafe { JObject::from_raw(app.activity_as_ptr().cast()) };
+        let key = env.new_string("clipboard")?;
+        let manager = env.call_method(&activity, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", &[JValue::Object(&key)])?.l()?;
+        let label = env.new_string("Luminary")?;
+        let body = env.new_string(text)?;
+        let clip = env.call_static_method("android/content/ClipData","newPlainText",
+            "(Ljava/lang/CharSequence;Ljava/lang/CharSequence;)Landroid/content/ClipData;",
+            &[JValue::Object(&label), JValue::Object(&body)])?.l()?;
+        env.call_method(manager,"setPrimaryClip","(Landroid/content/ClipData;)V",&[JValue::Object(&clip)])?;
+        Ok(())
+    });
+    if result.is_err() { let _ = env.exception_clear(); }
+    result.is_ok()
 }
