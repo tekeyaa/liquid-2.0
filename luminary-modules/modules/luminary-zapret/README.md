@@ -107,8 +107,10 @@ production browser adapter and does not change Windows network settings.
 `luminary-zapret-probe --adaptive` checks four public service endpoints with
 two independent HTTPS trials for each of three routes (direct, early TLS
 record split, midpoint TLS record split). The diagnostic keeps a healthy
-direct route and only proposes a local candidate if both probes receive a
-2xx/3xx response and the transformation was actually applied. A candidate
+direct route and only proposes a local candidate after repeated direct
+timeouts, resets, refusals or early closes, with two HTTP 2xx responses
+and confirmed transformation on the candidate. A direct HTTP response,
+TLS failure or ambiguous error precludes proposing a different route. A candidate
 is not automatically installed or selected in the browser; redirects and
 HTTP responses do not prove full service availability. Discord is tested
 at its public gateway discovery API, not on voice or chat. Telegram requires

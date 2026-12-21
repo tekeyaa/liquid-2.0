@@ -30,7 +30,7 @@ pub struct Observation {
 
 impl Observation {
     pub fn is_candidate_success(self) -> bool {
-        matches!(self.status, Some(200..=399)) && (self.route == Route::Direct || self.applied)
+        matches!(self.status, Some(200..=299)) && (self.route == Route::Direct || self.applied)
     }
 }
 
@@ -56,12 +56,12 @@ pub fn select(observations: &[Observation]) -> Decision {
         return Decision::KeepDirect;
     }
     // A single transient direct failure is not evidence that a proxy is necessary.
-    // Require all direct samples to fail before proposing an alternative.
+    // Even an HTTP refusal is evidence that transport worked.
     let baseline: Vec<_> = observations
         .iter()
         .filter(|o| o.route == Route::Direct)
         .collect();
-    if baseline.len() < 2 || baseline.iter().any(|o| o.is_candidate_success()) {
+    if baseline.len() < 2 || baseline.iter().any(|o| o.status.is_some()) {
         return Decision::Inconclusive;
     }
     [Route::Early, Route::Midpoint]
@@ -133,20 +133,33 @@ mod tests {
     }
 
     #[test]
-    fn ignores_403_429_and_unapplied_transform() {
-        let blocked = observation(Route::Early, Some(403), 5, true);
-        let rate_limited = observation(Route::Early, Some(429), 5, true);
-        let skipped = observation(Route::Midpoint, Some(200), 10, false);
-        assert_eq!(
-            select(&[blocked, rate_limited, skipped, skipped]),
-            Decision::Inconclusive
-        );
+    fn http_response_is_not_a_transport_failure() {
+        let proxy = observation(Route::Early, Some(200), 120, true);
+        let timeout = observation(Route::Direct, None, 8000, false);
+        for code in [301, 302, 307, 308, 401, 403, 429, 500, 503] {
+            let direct = observation(Route::Direct, Some(code), 100, false);
+            for other in [direct, timeout] {
+                assert_eq!(
+                    select(&[direct, other, proxy, proxy]),
+                    Decision::Inconclusive
+                );
+            }
+        }
     }
 
     #[test]
-    fn rejects_inconsistent_candidate() {
+    fn rejects_unconfirmed_candidates_with_complete_baseline() {
+        let direct = observation(Route::Direct, None, 8000, false);
         let ok = observation(Route::Early, Some(200), 120, true);
-        let fail = observation(Route::Early, None, 1000, false);
-        assert_eq!(select(&[ok, fail]), Decision::Inconclusive);
+        for (status, applied) in [
+            (Some(302), true),
+            (Some(403), true),
+            (Some(429), true),
+            (Some(200), false),
+            (None, true),
+        ] {
+            let bad = observation(Route::Early, status, 100, applied);
+            assert_eq!(select(&[direct, direct, ok, bad]), Decision::Inconclusive);
+        }
     }
 }

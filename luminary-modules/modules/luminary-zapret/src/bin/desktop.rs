@@ -259,7 +259,7 @@ impl App {
         let responded = self
             .results
             .iter()
-            .filter(|r| r.via.status.is_some())
+            .filter(|r| matches!(r.via.status, Some(200..=299)))
             .count();
         let fragments: u64 = self.results.iter().map(|r| r.fragmented).sum();
         let results = [
@@ -268,7 +268,7 @@ impl App {
                 format!("{}/{}", self.results.len(), SITES.len()),
             ),
             (
-                "HTTPS-ответы",
+                "HTTP 2xx",
                 if self.results.is_empty() {
                     "—".to_owned()
                 } else {
@@ -347,10 +347,10 @@ impl App {
                     ui.vertical(|ui| {
                         ui.label(RichText::new(*name).size(17.0).strong().color(p.text));
                         if let Some(result) = self.results.iter().find(|r| r.index == i) {
-                            let tone = if result.via.status.is_some() {
-                                p.success
-                            } else {
-                                p.danger
+                            let tone = match result.via.status {
+                                Some(200..=299) => p.success,
+                                Some(300..=399) => p.gold,
+                                _ => p.danger,
                             };
                             label(
                                 ui,

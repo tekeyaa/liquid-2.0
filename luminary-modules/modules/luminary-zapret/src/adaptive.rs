@@ -112,6 +112,23 @@ async fn sample(client: &Client, url: &str, route: Route, tunnel: Option<&ProbeT
     }
 }
 
+fn evaluate(samples: &[Sample]) -> Decision {
+    // Only explicit transport failures qualify for the comparison.
+    // Unknown errors and TLS failures require investigation.
+    if samples.iter().any(|s| {
+        s.observation.route == Route::Direct
+            && s.observation.status.is_none()
+            && !matches!(
+                s.failure,
+                Some(Failure::Timeout | Failure::Reset | Failure::Refused | Failure::Closed)
+            )
+    }) {
+        return Decision::Inconclusive;
+    }
+    let measurements: Vec<_> = samples.iter().map(|s| s.observation).collect();
+    select(&measurements)
+}
+
 /// Failure to initialize or shut down the diagnostic tunnels.
 #[derive(Debug)]
 pub struct ProbeError;
@@ -144,8 +161,7 @@ pub async fn run(
             );
             observations.extend([a, b, c]);
         }
-        let measurements: Vec<_> = observations.iter().map(|s| s.observation).collect();
-        let decision = select(&measurements);
+        let decision = evaluate(&observations);
         report(name, observations, decision);
     }
     drop(early_client);
@@ -158,6 +174,40 @@ pub async fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn direct_tls_or_ambiguous_error_blocks_recommendation() {
+        let mut direct = Sample {
+            observation: Observation {
+                route: Route::Direct,
+                status: None,
+                elapsed_ms: 8000,
+                applied: false,
+            },
+            failure: Some(Failure::Timeout),
+        };
+        let proxy = Sample {
+            observation: Observation {
+                route: Route::Early,
+                status: Some(200),
+                elapsed_ms: 200,
+                applied: true,
+            },
+            failure: None,
+        };
+        let timeout = direct;
+        assert_eq!(
+            evaluate(&[direct, timeout, proxy, proxy]),
+            Decision::Candidate(Route::Early)
+        );
+        for failure in [Failure::Tls, Failure::Request, Failure::Connect] {
+            direct.failure = Some(failure);
+            assert_eq!(
+                evaluate(&[direct, timeout, proxy, proxy]),
+                Decision::Inconclusive
+            );
+        }
+    }
 
     #[test]
     fn distinguishes_reset_from_timeout_and_tls() {
