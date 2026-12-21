@@ -1,7 +1,7 @@
 # Luminary Zapret — Android diagnostic
 
 Rust NativeActivity with the same bounded adaptive HTTPS diagnostic as the desktop CLI.
-Android 8+ (API 26), ARM64, no VPN/root, INTERNET permission only. The diagnostic
+Android 8+ (API 26), ARM64, no VPN/root, INTERNET and ACCESS_NETWORK_STATE permissions. The diagnostic
 runs only on demand, compares status and time-to-response headers, and does not
 change any system network settings. It is not a browser, a video playback test,
 or a system-wide proxy. On Android TLS uses bundled WebPKI trust roots.
@@ -17,3 +17,5 @@ with Android SDK/build-tools 35, NDK 27.2 and Rust target aarch64-linux-android.
 
 
 0.2.0 adds separate direct IPv4/IPv6 traces using the first resolved address per family and a JPEG signature check for a public YouTube thumbnail. Stages have individual 5 s deadlines. HTTP/1.1 is local client setup. The clipboard button exports a sanitized report on demand. No disk history. The probes run concurrently and are not a throughput or playback benchmark.
+
+0.3.0: direct HTTPS range request for 64 KiB of MDN flower.mp4 per available family, checking ftyp only. No playback test. One previous direct trace retained in RAM for five minutes for comparison on the same Android network. During a user-initiated test poll network changes once a second and restart at most once. Clipboard report includes the prior trace but never the network handle.

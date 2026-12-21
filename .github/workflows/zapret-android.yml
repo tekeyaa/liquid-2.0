@@ -15,6 +15,10 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+      - name: Run Android diagnostic logic tests
+        run: |
+          rustc --edition 2021 --test luminary-zapret-android/src/review.rs -o /tmp/review-tests
+          /tmp/review-tests
       - uses: android-actions/setup-android@v3
         with:
           packages: 'platform-tools'

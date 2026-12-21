@@ -1,4 +1,6 @@
 mod stages;
+mod review;
+type Details = Vec<(&'static str, String)>;
 use eframe::egui::{self, Color32, RichText};
 use luminary_zapret::adaptive::{self, Failure, Sample};
 use luminary_zapret::policy::{Decision, Route};
@@ -18,11 +20,15 @@ struct Report {
 enum Event {
     Report(Report),
     Detail(&'static str, String),
+    Begin(Option<i64>),
     Done(&'static str),
 }
 
 struct ProbeApp {
     app: android_activity::AndroidApp,
+    network: Option<i64>,
+    last: Option<(Option<i64>, std::time::Instant, Details)>,
+    previous: Details,
     details: Vec<(&'static str, String)>,
     logo: Option<egui::TextureHandle>,
     reports: Vec<Report>,
@@ -57,7 +63,7 @@ impl ProbeApp {
             )
         });
         Self {
-            app, details: Vec::new(), logo,
+            app, network: None, last: None, previous: Vec::new(), details: Vec::new(), logo,
             reports: Vec::new(),
             events: None,
             cancel: None,
@@ -69,6 +75,7 @@ impl ProbeApp {
         let (tx, rx) = mpsc::channel();
         let (cancel, mut cancelled) = oneshot::channel();
         let ctx = ctx.clone();
+        let app = self.app.clone();
         let worker = std::thread::Builder::new()
             .name("network-probe".to_owned())
             .spawn(move || {
@@ -77,7 +84,27 @@ impl ProbeApp {
                     .build()
                 {
                     Ok(runtime) => runtime.block_on(async {
-                        tokio::select! {
+                    let mut restarts = 0;
+                    loop {
+                        let initial = current_network(&app);
+                        let _ = tx.send(Event::Begin(initial));
+                        ctx.request_repaint();
+                        let changed = async {
+                            loop {
+                                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                                if initial.is_some() && current_network(&app) != initial { break; }
+                            }
+                        };
+                        let status = tokio::select! {
+                            biased;
+                            _ = changed => {
+                                if restarts >= 1 {
+                                    let _ = tx.send(Event::Begin(None));
+                                    break "Сеть нестабильна. Повторите проверку";
+                                }
+                                restarts += 1;
+                                continue;
+                            },
                             _ = &mut cancelled => "Проверка отменена",
                             result = async {
                             let routes = adaptive::run(|name, observations, decision| {
@@ -101,6 +128,7 @@ impl ProbeApp {
                                     one("Instagram", "www.instagram.com", "/"),
                                     one("Discord Gateway API", "discord.com", "/api/v10/gateway"),
                                     one("Example", "example.com", "/"),
+                                    one("MP4 · MDN", "interactive-examples.mdn.mozilla.net", "/media/cc0-videos/flower.mp4"),
                                     one("Превью YouTube", "i.ytimg.com", "/vi/M7lc1UVf-VE/default.jpg")
                                 );
                             };
@@ -110,7 +138,14 @@ impl ProbeApp {
                             } else {
                                 "Ошибка запуска или завершения проверки"
                             },
+                        };
+                        if status == "Проверка завершена" && initial.is_some() && current_network(&app) != initial {
+                            if restarts == 0 { restarts += 1; continue; }
+                            let _ = tx.send(Event::Begin(None));
+                            break "Сеть изменилась. Повторите проверку";
                         }
+                        break status;
+                    }
                     }),
                     Err(_) => "Не удалось запустить сетевой модуль",
                 };
@@ -133,6 +168,17 @@ impl ProbeApp {
         if let Some(rx) = &self.events {
             loop {
                 match rx.try_recv() {
+                    Ok(Event::Begin(net)) => {
+                        self.network = net;
+                        self.details.clear();
+                        self.reports.clear();
+                        self.previous.clear();
+                        if let Some((old, when, details)) = &self.last {
+                            if review::reuse(*old, net, when.elapsed().as_secs()) {
+                                self.previous = details.clone();
+                            } else { self.last = None; }
+                        }
+                    }
                     Ok(Event::Report(report)) => self.reports.push(report),
                     Ok(Event::Detail(name, data)) => self.details.push((name, data)),
                     Ok(Event::Done(status)) => {
@@ -148,6 +194,9 @@ impl ProbeApp {
             }
         }
         if let Some(status) = done {
+            if status == "Проверка завершена" && self.details.len() == 6 {
+                self.last = Some((self.network, std::time::Instant::now(), self.details.clone()));
+            }
             self.events = None;
             self.cancel = None;
             self.status = status;
@@ -167,12 +216,12 @@ impl eframe::App for ProbeApp {
                     }
                     ui.vertical(|ui| {
                         ui.label(RichText::new("LUMINARY").size(23.0).strong().color(GOLD));
-                        ui.label(RichText::new("ZAPRET · Android 0.2.0").size(15.0).color(MUTED));
+                        ui.label(RichText::new("ZAPRET · Android 0.3.0").size(15.0).color(MUTED));
                     });
                 });
                 ui.separator();
                 ui.heading("Диагностика сети");
-                ui.label("Прямые проверки IPv4 и IPv6, превью YouTube и сравнение маршрутов.");
+                ui.label("Прямые проверки IPv4 и IPv6, превью YouTube, MP4 с MDN и сравнение маршрутов.");
                 if self.events.is_none() {
                     if ui.add_sized(
                         [ui.available_width(), 48.0],
@@ -191,13 +240,29 @@ impl eframe::App for ProbeApp {
                 }
                 ui.label(RichText::new(self.status).color(GOLD));
                 ui.add(egui::ProgressBar::new(
-                    (self.reports.len()+self.details.len()) as f32 / 9.0,
-                ).text(format!("{} / {}", self.reports.len()+self.details.len(), 9)));
+                    (self.reports.len()+self.details.len()) as f32 / 10.0,
+                ).text(format!("{} / {}", self.reports.len()+self.details.len(), 10)));
                 if self.events.is_none() && !self.details.is_empty() && ui.button("Копировать отчёт").clicked() {
-                    let mut out = String::from("Luminary 0.2.0 · прямые проверки\n");
+                    let mut out = String::from("Luminary 0.3.0 · прямые проверки\n");
                     for (name, line) in &self.details {
                         out.push_str(&format!("{name}\n{line}\n"));
                     }
+                    if !self.previous.is_empty() {
+                        out.push_str("Предыдущая проверка той же сети (<5 мин)\n");
+                        for (name,line) in &self.previous {
+                            out.push_str(&format!("{name}\n{line}\n"));
+                        }
+                    }
+                    out.push_str("Сравнение маршрутов · HTTP 2xx / попытки · лучшее время до заголовков\n");
+                    for r in &self.reports {
+                        for route in [Route::Direct, Route::Early, Route::Midpoint] {
+                            let samples: Vec<_> = r.observations.iter().map(|s|s.observation).filter(|o|o.route == route).collect();
+                            let good: Vec<_> = samples.iter().filter(|o|o.is_candidate_success()).map(|o|o.elapsed_ms).collect();
+                            let best = good.iter().min().map(|ms|format!("{ms} мс")).unwrap_or_else(||"—".into());
+                            out.push_str(&format!("{} {} {}/{} {}\n",r.name,route.label(),good.len(),samples.len(),best));
+                        }
+                    }
+                    out.push_str("Все попытки\n");
                     for r in &self.reports {
                         out.push_str(&format!("{} {:?}\n",r.name,r.decision));
                         for s in &r.observations {
@@ -208,7 +273,12 @@ impl eframe::App for ProbeApp {
                     }
                     self.status = if clipboard(&self.app, &out) { "Отчёт скопирован" } else { "Ошибка копирования" };
                 }
-                if let Some((name,data)) = self.details.iter().find(|d| d.0 == "Превью YouTube") {
+                if !self.previous.is_empty() {
+                    ui.collapsing("Предыдущий замер в этой сети", |ui| {
+                        for (name,line) in &self.previous { ui.strong(*name); ui.label(line.as_str()); }
+                    });
+                }
+                for (name,data) in self.details.iter().filter(|d| matches!(d.0,"Превью YouTube" | "MP4 · MDN")) {
                     ui.strong(*name);
                     ui.label(data.as_str());
                 }
@@ -323,4 +393,22 @@ fn clipboard(app: &android_activity::AndroidApp, text: &str) -> bool {
     });
     if result.is_err() { let _ = env.exception_clear(); }
     result.is_ok()
+}
+
+// Only compare the Android network handle in RAM. Never include it in reports.
+fn current_network(app:&android_activity::AndroidApp) -> Option<i64> {
+    use jni::objects::{JObject,JValue};
+    // AndroidApp owns the VM and activity reference for the lifetime of this borrow.
+    let vm = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast()) }.ok()?;
+    let mut env = vm.attach_current_thread().ok()?;
+    let result: jni::errors::Result<i64> = env.with_local_frame(10, |env| {
+        let activity = unsafe { JObject::from_raw(app.activity_as_ptr().cast()) };
+        let key = env.new_string("connectivity")?;
+        let manager = env.call_method(&activity, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", &[JValue::Object(&key)])?.l()?;
+        let network = env.call_method(manager,"getActiveNetwork","()Landroid/net/Network;",&[])?.l()?;
+        if network.is_null() { return Ok(0); }
+        env.call_method(network,"getNetworkHandle","()J",&[])?.j()
+    });
+    if result.is_err() { let _ = env.exception_clear(); }
+    result.ok()
 }

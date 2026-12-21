@@ -1,6 +1,6 @@
 [package]
 name = "luminary-zapret-android"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 publish = false
 
@@ -39,6 +39,9 @@ label = "Luminary Zapret"
 
 [[package.metadata.android.uses_permission]]
 name = "android.permission.INTERNET"
+
+[[package.metadata.android.uses_permission]]
+name = "android.permission.ACCESS_NETWORK_STATE"
 
 [profile.dev]
 opt-level = 1
