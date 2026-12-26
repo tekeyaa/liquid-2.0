@@ -1,0 +1,92 @@
+name: Luminary Zapret native Windows
+on:
+  push:
+    branches: [luminary-zapret-native]
+    paths: ['zapret-native/**', '.github/workflows/zapret-native.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: zapret-native-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: zapret-native
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: zapret-native -> target
+      - name: Format native source
+        run: |
+          cargo fmt --all
+          cargo fmt --all -- --check
+      - name: Check
+        run: cargo check --all-targets
+      - name: Clippy
+        run: cargo clippy --all-targets
+      - name: Network regression tests
+        run: cargo test --all-targets
+      - name: Release build
+        run: cargo build --release
+      - name: Verify native window startup
+        run: |
+          $p = Start-Process -FilePath (Resolve-Path target/release/Luminary-Zapret.exe) -PassThru
+          try {
+            for ($i=0; $i -lt 30; $i++) {
+              Start-Sleep -Seconds 1
+              $p.Refresh()
+              if ($p.HasExited) { throw "App exited before window creation: $($p.ExitCode)" }
+              if ($p.MainWindowHandle -ne 0) { break }
+            }
+            if ($p.MainWindowHandle -eq 0) { throw 'No native window observed' }
+            Write-Host "Native window: $($p.MainWindowTitle)"
+            # Capture only the test app's actual window, not a mockup.
+            Add-Type -AssemblyName System.Drawing
+            Add-Type @'
+            using System;
+            using System.Runtime.InteropServices;
+            public static class WindowCapture {
+              [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left,Top,Right,Bottom; }
+              [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+              [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h,IntPtr dc,uint flags);
+            }
+          '@
+            $r = New-Object WindowCapture+RECT
+            if ([WindowCapture]::GetWindowRect($p.MainWindowHandle,[ref]$r)) {
+              $w=$r.Right-$r.Left; $h=$r.Bottom-$r.Top
+              if ($w -gt 0 -and $h -gt 0) {
+                $bmp=New-Object Drawing.Bitmap($w,$h)
+                $g=[Drawing.Graphics]::FromImage($bmp)
+                $dc=$g.GetHdc()
+                try { $ok=[WindowCapture]::PrintWindow($p.MainWindowHandle,$dc,2) } finally { $g.ReleaseHdc($dc);$g.Dispose() }
+                if ($ok) { $bmp.Save((Join-Path $PWD 'window.png'),[Drawing.Imaging.ImageFormat]::Png) }
+                $bmp.Dispose()
+              }
+            }
+          } finally {
+            if (!$p.HasExited) {
+              [void]$p.CloseMainWindow()
+              if (!$p.WaitForExit(8000)) { $p.Kill(); throw 'Window did not close normally' }
+            }
+          }
+      - name: Package verified executable
+        run: |
+          New-Item -ItemType Directory -Force out | Out-Null
+          Copy-Item target/release/Luminary-Zapret.exe out/
+          Copy-Item README.md out/
+          Get-FileHash out/Luminary-Zapret.exe -Algorithm SHA256 | Format-List | Out-File out/SHA256.txt
+          if (Test-Path window.png) { Copy-Item window.png out/ }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Luminary-Zapret-0.9.0-Windows-x64
+          path: zapret-native/out/
+          if-no-files-found: error
