@@ -1,0 +1,58 @@
+name: Luminary Zapret software-rendered UI
+on:
+  push:
+    branches: [luminary-zapret-native]
+    paths: ['.github/workflows/zapret-ui.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: zapret-native
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install software graphics display
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y xvfb xauth libgl1-mesa-dev libgl1-mesa-dri libxkbcommon-dev libwayland-dev
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: zapret-native -> target
+      - name: Build native interface
+        run: cargo build
+      - name: Run actual GUI with Mesa software rendering
+        run: |
+          export LIBGL_ALWAYS_SOFTWARE=1
+          export LUMINARY_CAPTURE="$PWD/window.png"
+          export LUMINARY_STARTUP_LOG="$PWD/startup.log"
+          xvfb-run -a -s '-screen 0 1280x900x24' bash -c '
+            target/debug/Luminary-Zapret --glow &
+            p=$!
+            trap "kill $p 2>/dev/null || true" EXIT
+            for i in $(seq 1 45); do
+              if ! kill -0 "$p" 2>/dev/null; then
+                cat startup.log 2>/dev/null || true
+                exit 1
+              fi
+              if test -s window.png; then
+                file window.png
+                exit 0
+              fi
+              sleep 1
+            done
+            echo "No rendered frame captured"
+            exit 1
+          '
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Luminary-Zapret-actual-GUI
+          path: |
+            zapret-native/window.png
+            zapret-native/startup.log
+          if-no-files-found: warn
