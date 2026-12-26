@@ -20,6 +20,7 @@ impl Status{
 enum Page{Home,Diagnostics}
 pub struct App{
     logo:Option<egui::TextureHandle>,
+    capture:Option<(PathBuf,Instant,bool)>,
     backdrop:bool,
     glass:bool,
     motion:bool,
@@ -53,7 +54,7 @@ impl App{
         let root=std::env::current_exe().ok().and_then(|p|p.parent().map(|p|p.to_owned())).unwrap_or_default();
         let voice_available=platform::voice_available(&root);
         let (events_tx,events_rx)=mpsc::channel();
-        Self{logo,backdrop:platform::backdrop(cc),glass:true,motion:true,root,status:Status::Stopped,service:None,events_tx,events_rx,
+        Self{logo,capture:std::env::var_os("LUMINARY_CAPTURE").map(|p|(PathBuf::from(p),Instant::now(),false)),backdrop:platform::backdrop(cc),glass:true,motion:true,root,status:Status::Stopped,service:None,events_tx,events_rx,
             system_proxy:None,voice:None,voice_pending:None,voice_stopping:false,voice_available,diagnostic:None,rows:Vec::new(),notice:String::new(),
             page:Page::Home,page_changed:Instant::now(),settings:false,since:None,metrics:Default::default(),last_sample:Instant::now(),history:VecDeque::new()}
     }
@@ -251,7 +252,7 @@ impl App{
     }
     fn settings(&mut self,ctx:&egui::Context){
         let response=egui::Modal::new(egui::Id::new("settings")).backdrop_color(Color32::from_black_alpha(120))
-            .frame(egui::Frame::new().fill(Color32::from_rgb(34,37,43)).stroke(Stroke::new(1.0,Color32::from_white_alpha(65))).corner_radius(24).inner_margin(22))
+            .frame(egui::Frame::new().fill(Color32::from_rgb(34,37,43)).stroke(Stroke::new(1.0_f32,Color32::from_white_alpha(65))).corner_radius(24).inner_margin(22))
             .show(ctx,|ui|{
                 ui.set_width(400.0);
                 ui.horizontal(|ui|{ui.label(RichText::new("Настройки").size(25.0).strong());ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{if glass_button(ui,"Готово",true,self.motion).clicked(){self.settings=false;}});});
@@ -272,6 +273,25 @@ impl App{
 impl eframe::App for App{
     fn update(&mut self,ctx:&egui::Context,_:&mut eframe::Frame){
         self.poll();
+        if let Some((path, started, requested))=&mut self.capture{
+            if !*requested && started.elapsed()>=Duration::from_secs(2){
+                ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::default()));
+                *requested=true;
+            }
+            if *requested{
+                let image=ctx.input(|i|i.events.iter().find_map(|e|match e{
+                    egui::Event::Screenshot{image,..}=>Some(image.clone()),_=>None,
+                }));
+                if let Some(image)=image{
+                    let data:Vec<u8>=image.pixels.iter().flat_map(|p|p.to_srgba_unmultiplied()).collect();
+                    if let Err(e)=image::save_buffer(path,&data,image.size[0] as u32,image.size[1] as u32,image::ColorType::Rgba8){
+                        eprintln!("Screenshot: {e}");
+                    }
+                    self.capture=None;
+                }
+            }
+            ctx.request_repaint_after(Duration::from_millis(100));
+        }
         if ctx.input(|i|i.viewport().close_requested()) && !self.stop_proxy(){
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
         }
@@ -293,7 +313,7 @@ impl eframe::App for App{
 }
 fn style(ctx:&egui::Context){
     let mut v=egui::Visuals::dark();v.override_text_color=Some(TEXT);v.panel_fill=DARK;v.window_fill=DARK;
-    v.widgets.inactive.bg_fill=Color32::from_white_alpha(18);v.widgets.inactive.bg_stroke=Stroke::new(1.0,Color32::from_white_alpha(36));v.widgets.inactive.corner_radius=CornerRadius::same(12);
+    v.widgets.inactive.bg_fill=Color32::from_white_alpha(18);v.widgets.inactive.bg_stroke=Stroke::new(1.0_f32,Color32::from_white_alpha(36));v.widgets.inactive.corner_radius=CornerRadius::same(12);
     v.widgets.hovered.bg_fill=Color32::from_white_alpha(34);v.widgets.hovered.corner_radius=CornerRadius::same(12);
     v.widgets.active.bg_fill=Color32::from_white_alpha(50);v.widgets.active.corner_radius=CornerRadius::same(12);
     v.selection.bg_fill=Color32::from_rgb(100,82,52);ctx.set_visuals(v);
@@ -301,10 +321,10 @@ fn style(ctx:&egui::Context){
 }
 fn panel<R>(ui:&mut egui::Ui,glass:bool,f:impl FnOnce(&mut egui::Ui)->R)->R{
     let response=egui::Frame::new().fill(if glass{Color32::from_white_alpha(15)}else{Color32::from_rgb(35,38,44)})
-        .stroke(Stroke::new(1.0,Color32::from_white_alpha(37))).corner_radius(22).inner_margin(18)
+        .stroke(Stroke::new(1.0_f32,Color32::from_white_alpha(37))).corner_radius(22).inner_margin(18)
         .show(ui,f);
     let r=response.response.rect;
-    ui.painter().line_segment([egui::pos2(r.left()+25.0,r.top()+1.0),egui::pos2(r.right()-25.0,r.top()+1.0)],Stroke::new(1.0,Color32::from_white_alpha(36)));
+    ui.painter().line_segment([egui::pos2(r.left()+25.0,r.top()+1.0),egui::pos2(r.right()-25.0,r.top()+1.0)],Stroke::new(1.0_f32,Color32::from_white_alpha(36)));
     response.inner
 }
 fn anim(ui:&egui::Ui,id:egui::Id,target:bool,motion:bool)->f32{
@@ -315,7 +335,7 @@ fn glass_button(ui:&mut egui::Ui,label:&str,enabled:bool,motion:bool)->egui::Res
     let (r,response)=ui.allocate_exact_size(Vec2::new(width,38.0),if enabled{egui::Sense::click()}else{egui::Sense::hover()});
     let a=anim(ui,response.id,enabled&&response.hovered(),motion);
     ui.painter().rect_filled(r,14,Color32::from_white_alpha(if enabled{(17.0+a*26.0)as u8}else{8}));
-    ui.painter().rect_stroke(r,14,Stroke::new(1.0,Color32::from_white_alpha((35.0+a*35.0)as u8)),egui::StrokeKind::Inside);
+    ui.painter().rect_stroke(r,14,Stroke::new(1.0_f32,Color32::from_white_alpha((35.0+a*35.0)as u8)),egui::StrokeKind::Inside);
     ui.painter().text(r.center(),egui::Align2::CENTER_CENTER,label,FontId::proportional(14.0),if enabled{GOLD}else{MUTED.gamma_multiply(0.65)});
     response
 }
@@ -323,7 +343,7 @@ fn nav(ui:&mut egui::Ui,label:&str,selected:bool,motion:bool)->egui::Response{
     let (r,response)=ui.allocate_exact_size(Vec2::new(label.chars().count() as f32*8.0+38.0,38.0),egui::Sense::click());
     let a=anim(ui,response.id,selected||response.hovered(),motion);
     ui.painter().rect_filled(r,14,Color32::from_white_alpha((8.0+21.0*a)as u8));
-    if selected{ui.painter().rect_stroke(r,14,Stroke::new(1.0,GOLD.gamma_multiply(0.55)),egui::StrokeKind::Inside);}
+    if selected{ui.painter().rect_stroke(r,14,Stroke::new(1.0_f32,GOLD.gamma_multiply(0.55)),egui::StrokeKind::Inside);}
     ui.painter().text(r.center(),egui::Align2::CENTER_CENTER,label,FontId::proportional(14.0),if selected{GOLD}else{TEXT});
     response
 }
@@ -335,7 +355,7 @@ fn toggle_row(ui:&mut egui::Ui,title:&str,description:&str,value:bool,enabled:bo
             let t=anim(ui,response.id,value,motion);
             let fill=if enabled{Color32::from_white_alpha((25.0+t*38.0)as u8)}else{Color32::from_white_alpha(12)};
             ui.painter().rect_filled(r,16,fill);
-            ui.painter().rect_stroke(r,16,Stroke::new(1.0,if value{GOLD.gamma_multiply(0.55)}else{Color32::from_white_alpha(55)}),egui::StrokeKind::Inside);
+            ui.painter().rect_stroke(r,16,Stroke::new(1.0_f32,if value{GOLD.gamma_multiply(0.55)}else{Color32::from_white_alpha(55)}),egui::StrokeKind::Inside);
             let x=egui::lerp(r.left()+16.0..=r.right()-16.0,t);
             ui.painter().circle_filled(egui::pos2(x,r.center().y),11.0,if value{GOLD}else{MUTED});
             response
@@ -347,12 +367,12 @@ fn power(ui:&mut egui::Ui,running:bool,busy:bool,motion:bool)->egui::Response{
     let h=anim(ui,response.id,response.hovered()&&!busy,motion);let t=anim(ui,response.id.with("state"),running,motion);
     let radius=42.0+h*3.0;let c=r.center();
     ui.painter().circle_filled(c,radius,Color32::from_white_alpha((18.0+t*14.0+h*12.0)as u8));
-    ui.painter().circle_stroke(c,radius,Stroke::new(1.3,if running{GREEN}else{GOLD}));
-    ui.painter().circle_stroke(c,radius-6.0,Stroke::new(1.0,Color32::from_white_alpha(30)));
+    ui.painter().circle_stroke(c,radius,Stroke::new(1.3_f32,if running{GREEN}else{GOLD}));
+    ui.painter().circle_stroke(c,radius-6.0,Stroke::new(1.0_f32,Color32::from_white_alpha(30)));
     let color=if running{GREEN}else{GOLD};
     let pts=(0..=40).map(|i|{let angle=-0.95+std::f32::consts::TAU*0.69*i as f32/40.0; c+egui::vec2(angle.cos()*17.0,angle.sin()*17.0)}).collect::<Vec<_>>();
-    ui.painter().add(egui::Shape::line(pts,Stroke::new(2.4,color)));
-    ui.painter().line_segment([c-egui::vec2(0.0,23.0),c-egui::vec2(0.0,5.0)],Stroke::new(2.7,color));
+    ui.painter().add(egui::Shape::line(pts,Stroke::new(2.4_f32,color)));
+    ui.painter().line_segment([c-egui::vec2(0.0,23.0),c-egui::vec2(0.0,5.0)],Stroke::new(2.7_f32,color));
     if busy{ui.painter().text(c+egui::vec2(0.0,27.0),egui::Align2::CENTER_CENTER,"…",FontId::proportional(16.0),GOLD);}
     response.on_hover_text(if running{"Остановить"}else{"Запустить"})
 }
@@ -361,11 +381,11 @@ fn format_bytes(v:u64)->String{if v>=1024*1024{format!("{:.1} МиБ",v as f64/1
 fn chart(ui:&mut egui::Ui,points:&VecDeque<(u64,u64)>){
     let (r,_)=ui.allocate_exact_size(Vec2::new(ui.available_width(),71.0),egui::Sense::hover());
     let p=ui.painter();
-    for y in [0.0,0.5,1.0]{let y=egui::lerp(r.top()..=r.bottom(),y);p.line_segment([egui::pos2(r.left(),y),egui::pos2(r.right(),y)],Stroke::new(1.0,Color32::from_white_alpha(21)));}
+    for y in [0.0,0.5,1.0]{let y=egui::lerp(r.top()..=r.bottom(),y);p.line_segment([egui::pos2(r.left(),y),egui::pos2(r.right(),y)],Stroke::new(1.0_f32,Color32::from_white_alpha(21)));}
     if points.len()<2{p.text(r.center(),egui::Align2::CENTER_CENTER,"Ожидание данных",FontId::proportional(12.0),MUTED);return;}
     let max=points.iter().map(|(a,b)|(*a).max(*b)).max().unwrap_or(1).max(1)as f32;
     for (index,color) in [(0,GOLD),(1,GREEN)]{
         let ps=points.iter().enumerate().map(|(i,(a,b))|egui::pos2(egui::lerp(r.left()..=r.right(),i as f32/(points.len()-1)as f32),r.bottom()-r.height()*(if index==0{*a}else{*b})as f32/max)).collect::<Vec<_>>();
-        p.add(egui::Shape::line(ps,Stroke::new(1.8,color)));
+        p.add(egui::Shape::line(ps,Stroke::new(1.8_f32,color)));
     }
 }
