@@ -19,10 +19,11 @@ jobs:
       - name: Install software graphics display
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y xvfb xauth libgl1-mesa-dev libgl1-mesa-dri libxkbcommon-dev libwayland-dev
+          sudo apt-get install -y xvfb xauth libgl1-mesa-dev libgl1-mesa-dri libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libxcb-xkb1 libxcb-render0 libxcb-shape0 libxcb-xfixes0
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: zapret-native -> target
+          cache-on-failure: true
       - name: Build native interface
         run: cargo build
       - name: Run actual GUI with Mesa software rendering
