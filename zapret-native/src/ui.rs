@@ -272,6 +272,9 @@ impl App{
 impl eframe::App for App{
     fn update(&mut self,ctx:&egui::Context,_:&mut eframe::Frame){
         self.poll();
+        if ctx.input(|i|i.viewport().close_requested()) && !self.stop_proxy(){
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        }
         if self.service.is_some()||self.voice.is_some()||self.voice_pending.is_some()||self.diagnostic.is_some(){ctx.request_repaint_after(Duration::from_millis(150));}
         egui::CentralPanel::default().frame(egui::Frame::new().fill(if self.glass&&self.backdrop{Color32::from_black_alpha(45)}else{DARK}).inner_margin(24)).show(ctx,|ui|{
             self.header(ui);

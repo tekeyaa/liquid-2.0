@@ -265,4 +265,55 @@ mod tests{
         let mut req=vec![5,1,0,1,127,0,0,1];req.extend(dest.port().to_be_bytes());c.write_all(&req).await.unwrap();let mut resp=[0;10];c.read_exact(&mut resp).await.unwrap();assert_eq!(resp[1],0);
         c.write_all(b"ping").await.unwrap();let mut out=[0;4];c.read_exact(&mut out).await.unwrap();assert_eq!(&out,b"ping");drop(c);echo.await.unwrap();job.await.unwrap();
     }
+
+    #[test]
+    fn actual_service_http_connect_udp_and_port_release(){
+        use std::{io::{Read,Write},net::{TcpListener as StdListener,TcpStream as StdStream,UdpSocket as StdUdp},thread};
+        let (tx,rx)=mpsc::channel();
+        let service=Service::start(tx).unwrap();
+        assert!(matches!(rx.recv_timeout(Duration::from_secs(5)).unwrap(),Event::Started));
+        let target=StdListener::bind("127.0.0.1:0").unwrap();
+        let destination=target.local_addr().unwrap();
+        let echo=thread::spawn(move||{
+            let(mut socket,_)=target.accept().unwrap();
+            socket.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+            let mut payload=[0;4];socket.read_exact(&mut payload).unwrap();socket.write_all(&payload).unwrap();
+        });
+        let mut tunnel=StdStream::connect(ADDRESS).unwrap();
+        tunnel.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        tunnel.write_all(format!("CONNECT {destination} HTTP/1.1\r\nHost: {destination}\r\n\r\n").as_bytes()).unwrap();
+        let mut hdr=Vec::new();
+        while !hdr.ends_with(b"\r\n\r\n")&&hdr.len()<4096{let mut b=[0];tunnel.read_exact(&mut b).unwrap();hdr.push(b[0]);}
+        assert!(String::from_utf8_lossy(&hdr).starts_with("HTTP/1.1 200"));
+        tunnel.write_all(b"test").unwrap();let mut result=[0;4];tunnel.read_exact(&mut result).unwrap();assert_eq!(&result,b"test");drop(tunnel);echo.join().unwrap();
+        // A plain HTTP absolute URI must also reach the upstream server.
+        let http=StdListener::bind("127.0.0.1:0").unwrap();let dest=http.local_addr().unwrap();
+        let http_job=thread::spawn(move||{
+            let(mut socket,_)=http.accept().unwrap();
+            socket.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+            let mut headers=Vec::new();
+            while !headers.ends_with(b"\r\n\r\n")&&headers.len()<4096{let mut b=[0];socket.read_exact(&mut b).unwrap();headers.push(b[0]);}
+            assert!(String::from_utf8_lossy(&headers).starts_with("GET /check HTTP/1.1"));
+            socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK").unwrap();
+        });
+        let mut http_client=StdStream::connect(ADDRESS).unwrap();http_client.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        http_client.write_all(format!("GET http://{dest}/check HTTP/1.1\r\nHost: {dest}\r\nConnection: close\r\n\r\n").as_bytes()).unwrap();
+        let mut body=Vec::new();http_client.read_to_end(&mut body).unwrap();assert!(body.ends_with(b"OK"));http_job.join().unwrap();
+        let udp=StdUdp::bind("127.0.0.1:0").unwrap();let dest=udp.local_addr().unwrap();
+        udp.set_read_timeout(Some(Duration::from_secs(3))).unwrap();let echo=thread::spawn(move||{let mut b=[0;16];let(n,from)=udp.recv_from(&mut b).unwrap();udp.send_to(&b[..n],from).unwrap();});
+        let mut control=StdStream::connect(ADDRESS).unwrap();control.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        control.write_all(&[5,1,0]).unwrap();let mut method=[0;2];control.read_exact(&mut method).unwrap();assert_eq!(method,[5,0]);
+        control.write_all(&[5,3,0,1,0,0,0,0,0,0]).unwrap();let mut reply=[0;10];control.read_exact(&mut reply).unwrap();assert_eq!(reply[1],0);
+        let relay=SocketAddr::new(Ipv4Addr::LOCALHOST.into(),u16::from_be_bytes([reply[8],reply[9]]));
+        let client=StdUdp::bind("127.0.0.1:0").unwrap();client.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        client.send_to(&encode_datagram(dest,b"udp"),relay).unwrap();let mut output=[0;64];let(n,_)=client.recv_from(&mut output).unwrap();
+        let (_,port,body)=datagram(&output[..n]).unwrap();assert_eq!(port,dest.port());assert_eq!(body,b"udp");drop(control);echo.join().unwrap();
+        for _ in 0..20 {let stats=service.metrics.snapshot();if stats.rx>=7&&stats.tx>=7{break;}thread::sleep(Duration::from_millis(10));}
+        let stats=service.metrics.snapshot();assert!(stats.rx>=7&&stats.tx>=7);
+        // The second instance must report a conflict, not steal the listener.
+        let (tx2,rx2)=mpsc::channel();let duplicate=Service::start(tx2).unwrap();
+        assert!(matches!(rx2.recv_timeout(Duration::from_secs(5)).unwrap(),Event::Error(_)));drop(duplicate);
+        service.stop();assert!(matches!(rx.recv_timeout(Duration::from_secs(5)).unwrap(),Event::Stopped));
+        assert!(StdListener::bind(ADDRESS).is_ok());
+    }
 }
